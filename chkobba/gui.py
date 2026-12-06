@@ -35,17 +35,24 @@ class CardView(tk.Canvas):
             bg=FELT,
             highlightthickness=0,
             bd=0,
+            takefocus=1 if command is not None else 0,
         )
         self.card = card
         self.face_down = face_down
         self.command = command
         self._border = None
+        self._focused = False
+        self._hovered = False
         self._draw()
         if command is not None:
             self.configure(cursor="hand2")
-            self.bind("<Button-1>", lambda _event: self.command())
-            self.bind("<Enter>", lambda _event: self._hover(True))
-            self.bind("<Leave>", lambda _event: self._hover(False))
+            self.bind("<Button-1>", self._activate)
+            self.bind("<Return>", self._activate)
+            self.bind("<space>", self._activate)
+            self.bind("<Enter>", self._enter)
+            self.bind("<Leave>", self._leave)
+            self.bind("<FocusIn>", self._focus_in)
+            self.bind("<FocusOut>", self._focus_out)
 
     def _draw(self) -> None:
         self.delete("all")
@@ -98,18 +105,41 @@ class CardView(tk.Canvas):
         if special:
             self.create_text(width - 8, 6, text="★", anchor="ne", fill=GOLD)
 
-    def _hover(self, active: bool) -> None:
+    def _activate(self, _event=None) -> str:
+        self.focus_set()
+        if self.command is not None:
+            self.command()
+        return "break"
+
+    def _enter(self, _event=None) -> None:
+        self._hovered = True
+        self._apply_border()
+
+    def _leave(self, _event=None) -> None:
+        self._hovered = False
+        self._apply_border()
+
+    def _focus_in(self, _event=None) -> None:
+        self._focused = True
+        self._apply_border()
+
+    def _focus_out(self, _event=None) -> None:
+        self._focused = False
+        self._apply_border()
+
+    def _apply_border(self) -> None:
         if self._border is None or self.card is None:
             return
-        if active:
-            self.itemconfigure(self._border, outline="#ffcf40", width=3)
+        special = self.card.is_seven_of_diamonds
+        if self._focused:
+            outline, width = "#7fd4ff", 3
+        elif self._hovered:
+            outline, width = "#ffcf40", 3
+        elif special:
+            outline, width = GOLD, 3
         else:
-            special = self.card.is_seven_of_diamonds
-            self.itemconfigure(
-                self._border,
-                outline=GOLD if special else "#2b2b2b",
-                width=3 if special else 1,
-            )
+            outline, width = "#2b2b2b", 1
+        self.itemconfigure(self._border, outline=outline, width=width)
 
 
 class ChkobbaGUI(tk.Tk):
@@ -338,12 +368,21 @@ class ChkobbaGUI(tk.Tk):
         for _ in self.game.hands[1]:
             CardView(self.ai_hand_frame, face_down=True).pack(side="left", padx=4)
         self._clear(self.human_hand_frame)
+        self.human_views: list[CardView] = []
         for card in self.game.hands[0]:
-            CardView(
+            view = CardView(
                 self.human_hand_frame,
                 card=card,
                 command=lambda current=card: self._human_play(current),
-            ).pack(side="left", padx=4)
+            )
+            view.pack(side="left", padx=4)
+            self.human_views.append(view)
+        if (
+            self.game.phase == "playing"
+            and self.game.turn == 0
+            and self.human_views
+        ):
+            self.human_views[0].focus_set()
 
     def _refresh_table(self) -> None:
         self._clear(self.table_frame)
@@ -437,8 +476,9 @@ class ChkobbaGUI(tk.Tk):
             chosen["value"] = capture
             dialog.destroy()
 
+        first_option = None
         for capture in options:
-            tk.Button(
+            option = tk.Button(
                 dialog,
                 text=" + ".join(str(taken) for taken in capture),
                 command=lambda current=capture: pick(current),
@@ -450,7 +490,10 @@ class ChkobbaGUI(tk.Tk):
                 pady=4,
                 font=(FONT, 11),
                 cursor="hand2",
-            ).pack(fill="x", padx=18, pady=3)
+            )
+            option.pack(fill="x", padx=18, pady=3)
+            if first_option is None:
+                first_option = option
         tk.Button(
             dialog,
             text="Annuler",
@@ -465,9 +508,10 @@ class ChkobbaGUI(tk.Tk):
             cursor="hand2",
         ).pack(padx=18, pady=(6, 14))
         dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
         self._center_dialog(dialog)
         dialog.grab_set()
-        dialog.focus_set()
+        (first_option or dialog).focus_set()
         self.wait_window(dialog)
         return chosen["value"]
 
@@ -627,7 +671,7 @@ class ChkobbaGUI(tk.Tk):
                 justify="left",
             ).pack(fill="x", padx=26, pady=1)
         action = self._new_game if result.game_over else self._next_round
-        tk.Button(
+        action_button = tk.Button(
             dialog,
             text="Nouvelle partie" if result.game_over else "Manche suivante",
             command=action,
@@ -639,11 +683,13 @@ class ChkobbaGUI(tk.Tk):
             pady=5,
             font=(FONT, 11, "bold"),
             cursor="hand2",
-        ).pack(pady=16)
+        )
+        action_button.pack(pady=16)
         dialog.protocol("WM_DELETE_WINDOW", action)
+        dialog.bind("<Escape>", lambda _event: action())
         self._center_dialog(dialog)
         dialog.grab_set()
-        dialog.focus_set()
+        action_button.focus_set()
 
     def _next_round(self) -> None:
         self._close_dialog()
