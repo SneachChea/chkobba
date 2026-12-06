@@ -421,9 +421,12 @@ class ChkobbaGUI(tk.Tk):
         ):
             self.human_views[0].focus_set()
 
-    def _refresh_table(self) -> None:
+    def _refresh_table(self, incoming: Card | None = None) -> CardView | None:
         self._clear(self.table_frame)
-        if not self.game.table:
+        cards = self.game.table
+        if incoming is not None:
+            cards = [*cards, incoming]
+        if not cards:
             tk.Label(
                 self.table_frame,
                 text="— table vide —",
@@ -431,13 +434,17 @@ class ChkobbaGUI(tk.Tk):
                 fg=MUTED,
                 bg=FELT,
             ).pack(pady=20)
-            return
+            return None
         columns = 7
-        compact = len(self.game.table) >= columns
-        for index, card in enumerate(self.game.table):
-            CardView(self.table_frame, card=card, compact=compact).grid(
-                row=index // columns, column=index % columns, padx=3, pady=3
-            )
+        compact = len(cards) >= columns
+        for index, card in enumerate(cards):
+            view = CardView(self.table_frame, card=card, compact=compact)
+            view.grid(row=index // columns, column=index % columns, padx=3, pady=3)
+            if incoming is not None and index == len(cards) - 1:
+                # Réserver la case de la défausse sans encore modifier la partie.
+                view.delete("all")
+                return view
+        return None
 
     def _draw_stack(self, view: tk.Canvas, count: int, x: int, y: int) -> None:
         view.delete("all")
@@ -482,12 +489,17 @@ class ChkobbaGUI(tk.Tk):
         view.create_polygon([(px + 1, py + 2) for px, py in face], fill=DARK)
         view.create_polygon(face, fill=CREAM, outline=RAIL, tags="chkobba-card")
         color = RED if card.suit in "♥♦" else INK
+        rank = RANK_LABELS.get(card.rank, str(card.rank))
         view.create_text(
-            *point(-14, -10), text=str(card), angle=angle, fill=color,
-            font=(FONT, 8, "bold"), tags="chkobba-label",
+            *point(-20, -6), text=rank,
+            angle=angle, fill=color, font=(FONT, 9, "bold"), tags="chkobba-label",
         )
         view.create_text(
-            *point(9, 1), text=card.suit, angle=angle, fill=color, font=(FONT, 15),
+            *point(-8, -6), text=card.suit, angle=angle, fill=color,
+            font=(FONT, 12), tags="chkobba-suit",
+        )
+        view.create_text(
+            *point(20, 7), text=rank, angle=angle + 180, fill=color, font=(FONT, 8),
         )
 
     def _stats_for(self, player: int) -> str:
@@ -648,7 +660,11 @@ class ChkobbaGUI(tk.Tk):
         card, capture = self.ai.choose(self.game, 1)
         source = self.ai_hand_frame.winfo_children()[self.game.hands[1].index(card)]
         source.delete("all")
-        preview = CardView(self, card=card, compact=True)
+        discard_slot = self._refresh_table(incoming=card) if not capture else None
+        destination = discard_slot or self.ai_play_slot
+        preview = CardView(
+            self, card=card, compact=discard_slot is None or discard_slot.compact
+        )
         self._ai_preview = preview
         self.status_var.set(f"L’IA joue {card}…")
 
@@ -666,7 +682,7 @@ class ChkobbaGUI(tk.Tk):
             if frame < 9:
                 progress = 1 - (1 - frame / 9) ** 2
                 start_x, start_y = center(source)
-                end_x, end_y = center(self.ai_play_slot)
+                end_x, end_y = center(destination)
                 preview.place(
                     x=round(start_x + (end_x - start_x) * progress),
                     y=round(start_y + (end_y - start_y) * progress),
@@ -676,7 +692,7 @@ class ChkobbaGUI(tk.Tk):
                 return
 
             preview.place(
-                in_=self.ai_play_slot, x=0, y=0, relx=0.5, rely=0.5, anchor="center"
+                in_=destination, x=0, y=0, relx=0.5, rely=0.5, anchor="center"
             )
             for view in self.table_frame.winfo_children():
                 if isinstance(view, CardView) and view.card in capture:

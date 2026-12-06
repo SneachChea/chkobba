@@ -20,3 +20,5 @@ coup avec `_apply_play`. Le pli dessine des petites cartes en biais sur son cane
 - [x] Implémenter les deux rendus et vérifier que la table dense tient
   toujours à la taille minimale.
 - [x] Exécuter `DISPLAY=:0 uv run python -m unittest discover -s tests -v`.
+- [x] Après revue : faire arriver la défausse dans sa case, garder les enseignes
+  visibles dans les plis et vérifier l’annulation du coup pendant le surlignage.

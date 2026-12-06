@@ -96,11 +96,22 @@ class GuiSmokeTests(unittest.TestCase):
         for pile, card_labels in zip(gui.pile_views, (["7♦", "D♠"], ["4♣"])):
             self.assertTrue(pile.find_withtag("card-back"))
             markers = pile.find_withtag("chkobba-label")
+            suits = pile.find_withtag("chkobba-suit")
             self.assertEqual(
-                [pile.itemcget(item, "text") for item in markers], card_labels
+                [
+                    pile.itemcget(rank, "text") + pile.itemcget(suit, "text")
+                    for rank, suit in zip(markers, suits)
+                ],
+                card_labels,
             )
             for item in markers:
                 self.assertNotEqual(float(pile.itemcget(item, "angle")), 0)
+            for item in suits:
+                left, top, right, bottom = pile.bbox(item)
+                x, y = (left + right) / 2, (top + bottom) / 2
+                self.assertEqual(
+                    pile.find_overlapping(x - 2, y - 2, x + 2, y + 2)[-1], item
+                )
         self.assertIn("Cartes : 4", gui.pile_vars[0].get())
 
         gui.game.new_round()
@@ -201,31 +212,55 @@ class GuiSmokeTests(unittest.TestCase):
         gui._ai_turn(gui._generation)
 
         self.assertEqual(gui.game.table, [stays])
-        self.assertEqual(gui._ai_preview.card, played)
+        preview = gui._ai_preview
+        self.assertEqual(preview.card, played)
+        self._wait_for_gui(gui, lambda: float(preview.place_info()["relx"]) == 0.5)
+        gui.update_idletasks()
+        landing = (preview.winfo_rootx(), preview.winfo_rooty(), preview.winfo_width())
         self._wait_for_gui(gui, lambda: gui.game.turn == 0)
         self.assertEqual(gui.game.table, [stays, played])
         self.assertFalse(gui.game.captured[1])
+        placed = gui.table_frame.winfo_children()[-1]
+        gui.update_idletasks()
+        self.assertEqual(
+            landing, (placed.winfo_rootx(), placed.winfo_rooty(), placed.winfo_width())
+        )
 
-    def test_new_game_during_ai_discard_clears_the_animation(self):
+    def test_new_game_during_ai_capture_cancels_the_pending_play(self):
+        import tkinter as tk
+
         from chkobba.gui import ChkobbaGUI
 
         gui = ChkobbaGUI()
         self.addCleanup(gui.destroy)
-        played, stays = Card(9, "♠"), Card(2, "♥")
+        played, taken, stays = Card(7, "♦"), Card(7, "♥"), Card(2, "♥")
         gui.game.hands = [[Card(8, "♠")], [played]]
-        gui.game.table = [stays]
+        gui.game.table = [taken, stays]
         gui.game.turn = 1
         gui.refresh()
         gui.update_idletasks()
         gui._ai_turn(gui._generation)
 
-        self.assertEqual(gui.game.table, [stays], "La défausse doit d’abord être visible.")
         preview = gui._ai_preview
-        self.assertEqual(preview.card, played)
+        taken_view = gui.table_frame.winfo_children()[0]
+        self._wait_for_gui(gui, lambda: bool(taken_view.find_withtag("ai-capture")))
+        errors = []
+        gui.report_callback_exception = lambda *error: errors.append(error)
         gui._new_game()
+        expected_table = gui.game.table[:]
+        expected_hands = [hand[:] for hand in gui.game.hands]
+        expected_turn = gui.game.turn
+        elapsed = tk.BooleanVar(master=gui)
+        gui.after(750, elapsed.set, True)
+        gui.wait_variable(elapsed)
+
         self.assertFalse(preview.winfo_exists())
         self.assertIsNone(gui._ai_preview)
         self.assertIsNone(gui.game.last_play)
+        self.assertEqual(gui.game.table, expected_table)
+        self.assertEqual(gui.game.hands, expected_hands)
+        self.assertEqual(gui.game.turn, expected_turn)
+        self.assertFalse(errors)
 
 
 if __name__ == "__main__":
