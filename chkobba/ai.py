@@ -1,7 +1,6 @@
 """IA de Chkobba à trois niveaux, sans accès aux cartes cachées."""
 from __future__ import annotations
 
-import copy
 import random
 
 from .engine import RANKS, SUITS, Card, Game
@@ -111,6 +110,38 @@ class EasyAI:
         return self.rng.choice(moves)
 
 
+def _simulation_game(
+    game: Game,
+    player: int,
+    opponent_hand: list[Card],
+    deck: list[Card],
+) -> Game:
+    """État de simulation construit uniquement à partir d'informations publiques."""
+    sim = Game(seed=0)
+    sim.scores = list(game.scores)
+    sim.round_number = game.round_number
+    sim.dealer = game.dealer
+    sim.starter = game.starter
+    sim.turn = game.turn
+    sim.phase = game.phase
+    sim.round_result = None
+    sim.table = list(game.table)
+    sim.hands = [[], []]
+    sim.hands[player] = list(game.hands[player])
+    sim.hands[1 - player] = list(opponent_hand)
+    sim.captured = [list(game.captured[0]), list(game.captured[1])]
+    sim.chkobbas = list(game.chkobbas)
+    sim.chkobba_cards = [
+        list(game.chkobba_cards[0]),
+        list(game.chkobba_cards[1]),
+    ]
+    sim.last_capture = game.last_capture
+    sim.last_play = game.last_play
+    sim.deal_index = game.deal_index
+    sim.deck = list(deck)
+    return sim
+
+
 class HardAI:
     """Niveau difficile : simule la manche à partir des cartes non vues."""
 
@@ -151,9 +182,7 @@ class HardAI:
         for card, capture in moves:
             total = 0
             for opponent_hand, deck, policy_seed in samples:
-                sim = copy.deepcopy(game)
-                sim.hands[opponent] = list(opponent_hand)
-                sim.deck = list(deck)
+                sim = _simulation_game(game, player, opponent_hand, deck)
                 sim.play(player, card, capture)
                 policy = ChkobbaAI(seed=policy_seed)
                 while sim.phase == "playing":

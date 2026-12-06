@@ -2,9 +2,10 @@
 
 ## Intent
 
-Un jeu de Chkobba à deux joueurs en Python : un humain contre une IA de niveau
-moyen, avec une interface graphique de bureau. Les règles de référence sont
-celles de l'article Wikipédia « Chkobba », avec deux précisions du joueur :
+Un jeu de Chkobba à deux joueurs en Python : un humain contre une IA à trois
+niveaux (facile, moyen, difficile), avec une interface graphique de bureau. Les
+règles de référence sont celles de l'article Wikipédia « Chkobba », avec deux
+précisions du joueur :
 
 1. quand plusieurs prises sont possibles, seule la prise qui ramasse le moins
    de cartes est autorisée (à taille égale, le joueur choisit) ;

@@ -204,15 +204,15 @@ class ChkobbaGUI(tk.Tk):
         ).pack(side="right", padx=18)
 
         self.level_var = tk.StringVar(value=self.level.capitalize())
-        level_box = ttk.Combobox(
+        self.level_box = ttk.Combobox(
             header,
             textvariable=self.level_var,
             values=tuple(name.capitalize() for name in LEVELS),
             state="readonly",
             width=9,
         )
-        level_box.pack(side="right", padx=(0, 4), pady=8)
-        level_box.bind("<<ComboboxSelected>>", self._level_changed)
+        self.level_box.pack(side="right", padx=(0, 4), pady=8)
+        self.level_box.bind("<<ComboboxSelected>>", self._level_changed)
         tk.Label(
             header,
             text="Niveau",

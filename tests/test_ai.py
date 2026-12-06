@@ -4,6 +4,22 @@ from chkobba.ai import ChkobbaAI, EasyAI, HardAI, make_ai
 from chkobba.engine import RANKS, SUITS, Card, Game
 
 
+class HiddenCards(list):
+    """Liste cachée : le comptage est permis, la lecture et la copie ne le sont pas."""
+
+    def __iter__(self):
+        raise AssertionError("cartes cachées lues")
+
+    def __getitem__(self, index):
+        raise AssertionError("cartes cachées lues")
+
+    def __copy__(self):
+        raise AssertionError("cartes cachées copiées")
+
+    def __deepcopy__(self, memo):
+        raise AssertionError("cartes cachées copiées")
+
+
 class AITests(unittest.TestCase):
     def test_ai_prefers_seven_of_diamonds_among_equal_sums(self):
         game = Game(seed=1)
@@ -119,6 +135,31 @@ class AITests(unittest.TestCase):
         finally:
             HardAI.SIMULATIONS = old
         self.assertEqual(first, second)
+
+    def test_hard_ai_does_not_read_hidden_cards(self):
+        full = [Card(rank, suit) for suit in SUITS for rank in RANKS]
+        own = full[0:2]
+        table = full[2:5]
+        captured = [full[5:13], full[13:21]]
+        opponent = full[21]
+        deck = full[22:]
+
+        game = Game(seed=1)
+        game.hands = [HiddenCards([opponent]), list(own)]
+        game.table = list(table)
+        game.captured = [list(captured[0]), list(captured[1])]
+        game.deck = HiddenCards(deck)
+        game.chkobbas = [0, 0]
+        game.turn = 1
+        game.deal_index = 1
+
+        old = HardAI.SIMULATIONS
+        HardAI.SIMULATIONS = 4
+        try:
+            card, _capture = HardAI(seed=7).choose(game, 1)
+        finally:
+            HardAI.SIMULATIONS = old
+        self.assertIn(card, own)
 
     def test_hard_ai_plays_legal_moves(self):
         old = HardAI.SIMULATIONS

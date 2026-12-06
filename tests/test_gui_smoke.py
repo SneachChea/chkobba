@@ -74,6 +74,19 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertIsInstance(gui.ai, HardAI)
         gui.destroy()
 
+    def test_level_selector_event_and_new_game(self):
+        from chkobba.ai import EasyAI
+        from chkobba.gui import ChkobbaGUI
+
+        gui = ChkobbaGUI()
+        gui.level_box.set("Facile")
+        gui.level_box.event_generate("<<ComboboxSelected>>")
+        gui.update()
+        self.assertIsInstance(gui.ai, EasyAI)
+        gui._new_game()
+        self.assertIsInstance(gui.ai, EasyAI)
+        gui.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()
