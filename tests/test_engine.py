@@ -70,6 +70,37 @@ class PlayTests(unittest.TestCase):
         self.assertTrue(play.chkobba)
         self.assertEqual(game.chkobbas[0], 1)
         self.assertEqual(game.chkobba_cards[0], [Card(8, "♠")])
+        self.assertEqual(
+            game.captured[0],
+            [Card(8, "♠"), Card(7, "♦"), Card(1, "♣")],
+        )
+
+    def test_capture_is_mandatory_when_one_is_legal(self):
+        game = Game(seed=1)
+        rig(
+            game,
+            table=[Card(7, "♦"), Card(1, "♣")],
+            hand=[Card(8, "♠")],
+            other=[Card(2, "♥")],
+            deck=[Card(3, "♣")],
+        )
+        play = game.play(0, Card(8, "♠"))
+        self.assertEqual(
+            play.captured,
+            (Card(7, "♦"), Card(1, "♣")),
+        )
+
+    def test_choice_required_between_two_legal_captures(self):
+        game = Game(seed=1)
+        rig(
+            game,
+            table=[Card(7, "♦"), Card(1, "♣"), Card(1, "♠")],
+            hand=[Card(8, "♠")],
+            other=[Card(2, "♥")],
+            deck=[Card(3, "♣")],
+        )
+        with self.assertRaises(ValueError):
+            game.play(0, Card(8, "♠"))
 
     def test_chkobba_requires_an_empty_table(self):
         game = Game(seed=1)
