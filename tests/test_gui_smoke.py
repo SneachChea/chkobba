@@ -1,7 +1,7 @@
 import os
 import unittest
 
-from chkobba.engine import Card, Game
+from chkobba.engine import SUITS, Card, Game
 
 
 @unittest.skipUnless(os.environ.get("DISPLAY"), "pas de display")
@@ -62,6 +62,26 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertIn(cut, gui.game.hands[1])
         self.assertTrue(all(view.card is None for view in gui.ai_hand_frame.winfo_children()))
         self.assertNotIn(str(cut), gui.log_text.get("1.0", "end"))
+
+    def test_successful_recut_clears_the_redeal_message(self):
+        from chkobba.gui import ChkobbaGUI
+
+        gui = ChkobbaGUI()
+        self.addCleanup(gui.destroy)
+        gui.game = Game(seed=1)
+        cut = gui.game.cut_card
+        matching = [Card(cut.rank, suit) for suit in SUITS if suit != cut.suit][:2]
+        for card in matching:
+            gui.game.deck.remove(card)
+        gui.game.deck.extend(matching)
+        gui.refresh()
+
+        gui._resolve_cut(False)
+        self.assertIn("Donne à refaire", gui.flash_var.get())
+        gui._resolve_cut(True)
+        self.assertEqual(gui.game.phase, "playing")
+        self.assertEqual(gui.flash_var.get(), "")
+        self.assertIsNone(gui._flash_job)
 
     def _playing_window(self):
         from chkobba.gui import ChkobbaGUI

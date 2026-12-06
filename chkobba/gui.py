@@ -159,7 +159,7 @@ class ChkobbaGUI(tk.Tk):
         self.game = Game()
         self.ai = ChkobbaAI()
         self._dialog: tk.Toplevel | None = None
-        self._flash_job = None
+        self._flash_job: str | None = None
         self._ai_job: str | None = None
         self._ai_preview: CardView | None = None
         self._generation = 0
@@ -590,7 +590,9 @@ class ChkobbaGUI(tk.Tk):
             message = "Coupe : l’IA garde la carte." if keep else f"Coupe : l’IA pose {card}."
         self._log(message)
         self.refresh()
-        if not dealt:
+        if dealt:
+            self._clear_flash()
+        else:
             self._flash(message)
         if self.game.turn == 1:
             self._schedule_ai()
@@ -773,6 +775,7 @@ class ChkobbaGUI(tk.Tk):
 
     def destroy(self) -> None:
         self._stop_ai_animation()
+        self._clear_flash()
         super().destroy()
 
     # Journal, annonces, dialogues
@@ -784,10 +787,15 @@ class ChkobbaGUI(tk.Tk):
         self.log_text.configure(state="disabled")
 
     def _flash(self, message: str) -> None:
+        self._clear_flash()
         self.flash_var.set(message)
+        self._flash_job = self.after(1800, self._clear_flash)
+
+    def _clear_flash(self) -> None:
         if self._flash_job is not None:
             self.after_cancel(self._flash_job)
-        self._flash_job = self.after(1800, lambda: self.flash_var.set(""))
+            self._flash_job = None
+        self.flash_var.set("")
 
     def _announce_round(self) -> None:
         starter = "vous commencez" if self.game.starter == 0 else "l'IA commence"
@@ -910,7 +918,7 @@ class ChkobbaGUI(tk.Tk):
         self._close_dialog()
         self.game.new_round()
         self._announced_last_deal = False
-        self.flash_var.set("")
+        self._clear_flash()
         self._announce_round()
         self.refresh()
         if self.game.turn == 1:
@@ -923,7 +931,7 @@ class ChkobbaGUI(tk.Tk):
         self.game = Game()
         self.ai = ChkobbaAI()
         self._announced_last_deal = False
-        self.flash_var.set("")
+        self._clear_flash()
         self.last_move_var.set("—")
         self.log_text.configure(state="normal")
         self.log_text.delete("1.0", "end")
