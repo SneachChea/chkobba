@@ -45,6 +45,16 @@ class Play:
     leftovers_to: int | None
 
 
+@dataclass
+class RoundResult:
+    final_points: dict[str, int | None]
+    chkobba_counts: list[int]
+    points: list[int]
+    totals: list[int]
+    game_over: bool
+    winner: int | None
+
+
 class Game:
     """Partie à deux joueurs : joueur 0 = humain, joueur 1 = IA."""
 
@@ -182,5 +192,67 @@ class Game:
         for player in (0, 1):
             self.hands[player].extend(self.deck.pop() for _ in range(HAND_SIZE))
 
-    def finish_round(self) -> None:
-        self.phase = "round_over"
+    def finish_round(self) -> RoundResult:
+        def stats(player: int) -> tuple[int, int, int, int]:
+            cards = self.captured[player]
+            return (
+                len(cards),
+                sum(1 for card in cards if card.suit == "♦"),
+                sum(1 for card in cards if card.rank == 7),
+                sum(1 for card in cards if card.rank == 6),
+            )
+
+        def leader(values: list[int]) -> int | None:
+            if values[0] == values[1]:
+                return None
+            return 0 if values[0] > values[1] else 1
+
+        stats_by_player = [stats(0), stats(1)]
+        cards = [value[0] for value in stats_by_player]
+        diamonds = [value[1] for value in stats_by_player]
+        sevens = [value[2] for value in stats_by_player]
+        sixes = [value[3] for value in stats_by_player]
+
+        final_points: dict[str, int | None] = {
+            "carta": leader(cards),
+            "dinari": leader(diamonds),
+            "barmila": leader(sevens),
+        }
+        if sevens[0] == sevens[1]:
+            final_points["barmila"] = leader(sixes)
+
+        saba = None
+        for player in (0, 1):
+            if any(card.is_seven_of_diamonds for card in self.captured[player]):
+                saba = player
+                break
+        final_points["saba"] = saba
+
+        points = [self.chkobbas[0], self.chkobbas[1]]
+        for winner in final_points.values():
+            if winner is not None:
+                points[winner] += 1
+        totals = [self.scores[0] + points[0], self.scores[1] + points[1]]
+        self.scores = totals
+
+        above = [player for player in (0, 1) if totals[player] >= TARGET_SCORE]
+        game_over = False
+        winner = None
+        if len(above) == 1:
+            game_over = True
+            winner = above[0]
+        elif len(above) == 2 and totals[0] != totals[1]:
+            game_over = True
+            winner = 0 if totals[0] > totals[1] else 1
+
+        self.phase = "game_over" if game_over else "round_over"
+        result = RoundResult(
+            final_points=final_points,
+            chkobba_counts=list(self.chkobbas),
+            points=points,
+            totals=totals,
+            game_over=game_over,
+            winner=winner,
+        )
+        self.round_result = result
+        return result

@@ -207,5 +207,89 @@ class DealTests(unittest.TestCase):
         self.assertFalse(Card(7, "♥").is_seven_of_diamonds)
 
 
+def captured_for(ranks_suits):
+    return [Card(rank, suit) for rank, suit in ranks_suits]
+
+
+class ScoringTests(unittest.TestCase):
+    def test_final_points_and_chkobbas(self):
+        game = Game(seed=1)
+        game.captured = [
+            captured_for(
+                [(7, "♦"), (1, "♠"), (2, "♥"), (3, "♥"), (6, "♦")]
+            ),
+            captured_for([(7, "♥"), (7, "♣"), (6, "♠"), (6, "♣")]),
+        ]
+        game.chkobbas = [2, 0]
+        result = game.finish_round()
+        self.assertEqual(
+            result.final_points,
+            {"carta": 0, "dinari": 0, "barmila": 1, "saba": 0},
+        )
+        self.assertEqual(result.points, [5, 1])
+        self.assertEqual(result.totals, [5, 1])
+        self.assertFalse(result.game_over)
+        self.assertEqual(game.phase, "round_over")
+        self.assertIs(game.round_result, result)
+
+    def test_tied_final_points_score_nobody(self):
+        game = Game(seed=1)
+        game.captured = [
+            captured_for([(1, "♠"), (7, "♦")]),
+            captured_for([(2, "♦"), (7, "♥")]),
+        ]
+        result = game.finish_round()
+        self.assertIsNone(result.final_points["carta"])
+        self.assertIsNone(result.final_points["dinari"])
+        self.assertIsNone(result.final_points["barmila"])
+        self.assertEqual(result.final_points["saba"], 0)
+
+    def test_barmila_tiebreak_on_sixes(self):
+        game = Game(seed=1)
+        game.captured = [
+            captured_for([(7, "♦"), (7, "♠"), (6, "♣")]),
+            captured_for([(7, "♥"), (7, "♣"), (6, "♠"), (6, "♥")]),
+        ]
+        result = game.finish_round()
+        self.assertEqual(result.final_points["barmila"], 1)
+
+    def test_barmila_tie_on_sevens_and_sixes_scores_nobody(self):
+        game = Game(seed=1)
+        game.captured = [
+            captured_for([(7, "♦"), (7, "♠"), (6, "♣")]),
+            captured_for([(7, "♥"), (7, "♣"), (6, "♠")]),
+        ]
+        result = game.finish_round()
+        self.assertIsNone(result.final_points["barmila"])
+
+    def test_match_ends_at_21(self):
+        game = Game(seed=1)
+        game.scores = [20, 20]
+        game.captured = [captured_for([(7, "♦")]), captured_for([])]
+        game.chkobbas = [1, 0]
+        result = game.finish_round()
+        self.assertEqual(result.totals, [25, 20])
+        self.assertTrue(result.game_over)
+        self.assertEqual(result.winner, 0)
+        self.assertEqual(game.phase, "game_over")
+
+    def test_both_reach_21_but_tied_continue(self):
+        game = Game(seed=1)
+        game.scores = [20, 20]
+        game.captured = [captured_for([(1, "♠")]), captured_for([(2, "♥")])]
+        game.chkobbas = [1, 1]
+        result = game.finish_round()
+        self.assertEqual(result.totals, [21, 21])
+        self.assertFalse(result.game_over)
+        self.assertIsNone(result.winner)
+
+    def test_new_round_keeps_scores(self):
+        game = Game(seed=1)
+        game.scores = [10, 5]
+        game.new_round()
+        self.assertEqual(game.scores, [10, 5])
+        self.assertEqual((game.dealer, game.starter), (0, 1))
+
+
 if __name__ == "__main__":
     unittest.main()
