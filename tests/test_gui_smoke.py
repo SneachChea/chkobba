@@ -85,6 +85,12 @@ class GuiSmokeTests(unittest.TestCase):
             gui.game.hands[player] = [card]
             gui.game.table = [Card(card.rank, "♥")]
             gui._apply_play(player, card, (gui.game.table[0],))
+            pile = gui.pile_views[player]
+            first_back = pile.find_withtag("card-back")[-1]
+            marker = next(
+                item for item in pile.find_all() if pile.type(item) == "rectangle"
+            )
+            self.assertIn(marker, pile.find_overlapping(*pile.bbox(first_back)))
 
         for pile, card_labels in zip(gui.pile_views, (["7♦", "D♠"], ["4♣"])):
             self.assertTrue(pile.find_withtag("card-back"))
@@ -99,6 +105,28 @@ class GuiSmokeTests(unittest.TestCase):
         for pile in gui.pile_views:
             self.assertFalse(pile.find_withtag("card-back"))
             self.assertFalse(pile.find_withtag("chkobba-label"))
+
+    def test_second_table_row_fits_at_minimum_window_size(self):
+        from chkobba.gui import ChkobbaGUI
+
+        gui = ChkobbaGUI()
+        self.addCleanup(gui.destroy)
+        width, height = gui.minsize()
+        gui.geometry(f"{width}x{height}")
+        gui.game.deal_index = 6
+        gui.game.table = [Card(rank, "♦") for rank in range(1, 11)]
+        gui.game.table.extend((Card(1, "♥"), Card(2, "♥")))
+        gui.refresh()
+        gui._flash("Chkobba ! +1 point")
+        gui.update_idletasks()
+
+        last_card = gui.table_frame.winfo_children()[-1]
+        holder = gui.table_frame.master
+        self.assertGreater(last_card.winfo_y(), 0)
+        self.assertLessEqual(
+            last_card.winfo_rooty() + last_card.winfo_height(),
+            holder.winfo_rooty() + holder.winfo_height(),
+        )
 
 
 if __name__ == "__main__":

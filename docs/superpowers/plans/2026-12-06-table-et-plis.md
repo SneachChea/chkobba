@@ -22,3 +22,5 @@ avec `chkobba` et chargé une fois par fenêtre.
 - [x] Exécuter toute la suite et vérifier que le PNG est inclus dans la roue.
 - [x] Vérifier la disposition au minimum de fenêtre avec des chkobbas et deux
   rangées de cartes. La capture d’écran est indisponible sur cet affichage.
+- [x] Après revue, vérifier que les deux rangées ne sont pas rognées et que
+  la première carte de chkobba chevauche bien le dos du pli.

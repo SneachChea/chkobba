@@ -30,11 +30,14 @@ class CardView(tk.Canvas):
         card: Card | None = None,
         back: tk.PhotoImage | None = None,
         command=None,
+        *,
+        compact: bool = False,
     ):
+        self.width, self.height = (58, 82) if compact else (self.WIDTH, self.HEIGHT)
         super().__init__(
             parent,
-            width=self.WIDTH,
-            height=self.HEIGHT,
+            width=self.width,
+            height=self.height,
             bg=FELT,
             highlightthickness=0,
             bd=0,
@@ -43,6 +46,7 @@ class CardView(tk.Canvas):
         self.card = card
         self.back = back
         self.command = command
+        self.compact = compact
         self._border = None
         self._focused = False
         self._hovered = False
@@ -59,7 +63,7 @@ class CardView(tk.Canvas):
 
     def _draw(self) -> None:
         self.delete("all")
-        width, height = self.WIDTH, self.HEIGHT
+        width, height = self.width, self.height
         self.create_rectangle(6, 6, width - 1, height - 1, fill=DARK, outline="")
         if self.back is not None:
             self.create_image(width / 2, height / 2, image=self.back)
@@ -79,17 +83,19 @@ class CardView(tk.Canvas):
         )
         rank = RANK_LABELS.get(self.card.rank, str(self.card.rank))
         self.create_text(
-            9, 6, text=rank, anchor="nw", fill=color, font=(FONT, 17, "bold")
+            9, 6, text=rank, anchor="nw", fill=color,
+            font=(FONT, 13 if self.compact else 17, "bold"),
         )
         self.create_text(
-            9, 28, text=self.card.suit, anchor="nw", fill=color, font=(FONT, 14, "bold")
+            9, 23 if self.compact else 28, text=self.card.suit, anchor="nw", fill=color,
+            font=(FONT, 11 if self.compact else 14, "bold"),
         )
         self.create_text(
             width / 2 + 4,
             height / 2 + 6,
             text=self.card.suit,
             fill=color,
-            font=(FONT, 32, "bold"),
+            font=(FONT, 24 if self.compact else 32, "bold"),
         )
         self.create_text(
             width - 9, height - 6, text=rank, anchor="se", fill=color, font=(FONT, 12)
@@ -316,7 +322,7 @@ class ChkobbaGUI(tk.Tk):
         seat = tk.Frame(parent, bg=FELT)
         seat.grid(row=row, column=0, sticky="ew", padx=12)
         seat.grid_columnconfigure(1, weight=1)
-        seat.grid_columnconfigure(0, minsize=176)
+        seat.grid_columnconfigure(0, minsize=182)
         hand = tk.Frame(seat, bg=FELT)
         hand.grid(row=0, column=1, sticky="n")
         tk.Label(
@@ -331,7 +337,7 @@ class ChkobbaGUI(tk.Tk):
         tk.Label(
             pile, text=f"◆ {pile_title}", font=(FONT, 11, "bold"), fg=GOLD, bg=FELT
         ).pack()
-        view = tk.Canvas(pile, width=176, height=129, bg=FELT, highlightthickness=0)
+        view = tk.Canvas(pile, width=182, height=115, bg=FELT, highlightthickness=0)
         view.pack()
         tk.Label(
             pile, textvariable=summary, font=(FONT, 10), fg=MUTED, bg=FELT
@@ -420,9 +426,11 @@ class ChkobbaGUI(tk.Tk):
                 bg=FELT,
             ).pack(pady=20)
             return
+        columns = 7
+        compact = len(self.game.table) > columns
         for index, card in enumerate(self.game.table):
-            CardView(self.table_frame, card=card).grid(
-                row=index // 7, column=index % 7, padx=3, pady=3
+            CardView(self.table_frame, card=card, compact=compact).grid(
+                row=index // columns, column=index % columns, padx=3, pady=3
             )
 
     def _draw_stack(self, view: tk.Canvas, count: int, x: int, y: int) -> None:
@@ -446,15 +454,15 @@ class ChkobbaGUI(tk.Tk):
             count = len(self.game.captured[player])
             markers = self.game.chkobba_cards[player]
             self.pile_vars[player].set(f"Cartes : {count} · Chkobbas : {len(markers)}")
-            self._draw_stack(view, count, 69, 14)
+            self._draw_stack(view, count, 30, 7)
             for index, card in enumerate(markers):
-                x = 3 + (index % 5) * 29
-                y = 31 + (index // 5) * 22
-                view.create_rectangle(x, y, x + 55, y + 30, fill=CREAM, outline=GOLD)
+                x = 4 + (index % 5) * 30
+                y = 25 + (index // 5) * 20
+                view.create_rectangle(x, y, x + 55, y + 28, fill=CREAM, outline=GOLD)
                 view.create_text(
                     x + 4, y + 11, anchor="w", text=str(card),
                     fill=RED if card.suit in "♥♦" else INK,
-                    font=(FONT, 10, "bold"), tags="chkobba-label",
+                    font=(FONT, 9, "bold"), tags="chkobba-label",
                 )
 
     def _stats_for(self, player: int) -> str:
