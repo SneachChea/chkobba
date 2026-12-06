@@ -4,6 +4,58 @@ from collections import Counter
 from chkobba.engine import Card, Game
 
 
+def rig(game, *, table, hand, other=(), deck=(), turn=0):
+    game.table = list(table)
+    game.hands = [list(hand), list(other)]
+    game.deck = list(deck)
+    game.turn = turn
+    game.deal_index = 1
+
+
+class CaptureTests(unittest.TestCase):
+    def test_exact_value_has_priority(self):
+        game = Game(seed=1)
+        rig(game, table=[Card(8, "♥"), Card(7, "♣"), Card(1, "♦")], hand=[Card(8, "♠")])
+        self.assertEqual(game.legal_captures(Card(8, "♠")), [(Card(8, "♥"),)])
+
+    def test_each_copy_of_same_value_is_a_separate_capture(self):
+        game = Game(seed=1)
+        rig(game, table=[Card(8, "♥"), Card(8, "♦")], hand=[Card(8, "♠")])
+        self.assertEqual(
+            game.legal_captures(Card(8, "♠")),
+            [(Card(8, "♥"),), (Card(8, "♦"),)],
+        )
+
+    def test_only_shortest_sum_is_legal(self):
+        game = Game(seed=1)
+        table = [Card(6, "♥"), Card(4, "♣"), Card(5, "♠"), Card(3, "♣"), Card(2, "♦")]
+        self.assertEqual(
+            game.legal_captures(Card(10, "♠"), table),
+            [(Card(6, "♥"), Card(4, "♣"))],
+        )
+
+    def test_equal_shortest_sums_are_all_returned(self):
+        game = Game(seed=1)
+        table = [Card(6, "♥"), Card(3, "♣"), Card(5, "♠"), Card(4, "♦")]
+        self.assertEqual(
+            set(game.legal_captures(Card(9, "♠"), table)),
+            {
+                (Card(6, "♥"), Card(3, "♣")),
+                (Card(5, "♠"), Card(4, "♦")),
+            },
+        )
+
+    def test_no_capture_returns_empty(self):
+        game = Game(seed=1)
+        self.assertEqual(game.legal_captures(Card(8, "♠"), [Card(2, "♥")]), [])
+
+    def test_played_card_is_not_in_capture(self):
+        game = Game(seed=1)
+        table = [Card(3, "♥"), Card(5, "♣")]
+        for capture in game.legal_captures(Card(8, "♠"), table):
+            self.assertNotIn(Card(8, "♠"), capture)
+
+
 class DealTests(unittest.TestCase):
     def test_deck_has_40_unique_cards(self):
         game = Game(seed=1)

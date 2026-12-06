@@ -75,3 +75,36 @@ class Game:
         rest = deck[TABLE_SIZE:]
         self.hands = [rest[:HAND_SIZE], rest[HAND_SIZE:2 * HAND_SIZE]]
         self.deck = rest[2 * HAND_SIZE:]
+
+    def legal_captures(
+        self, card: Card, table: list[Card] | None = None
+    ) -> list[tuple[Card, ...]]:
+        """Prises autorisées : priorité à la valeur égale, puis plus courte somme."""
+        cards = self.table if table is None else list(table)
+        same_value = [other for other in cards if other.rank == card.rank]
+        if same_value:
+            return [(other,) for other in same_value]
+
+        best_size: int | None = None
+        captures: list[tuple[Card, ...]] = []
+
+        def search(start: int, remaining: int, chosen: list[Card]) -> None:
+            nonlocal best_size, captures
+            if remaining == 0:
+                if best_size is None or len(chosen) < best_size:
+                    best_size = len(chosen)
+                    captures = [tuple(chosen)]
+                elif len(chosen) == best_size:
+                    captures.append(tuple(chosen))
+                return
+            if best_size is not None and len(chosen) >= best_size:
+                return
+            for index in range(start, len(cards)):
+                value = cards[index].rank
+                if value <= remaining:
+                    chosen.append(cards[index])
+                    search(index + 1, remaining - value, chosen)
+                    chosen.pop()
+
+        search(0, card.rank, [])
+        return captures
