@@ -2,18 +2,21 @@
 from __future__ import annotations
 
 import tkinter as tk
+from pathlib import Path
 
 from .ai import ChkobbaAI
 from .engine import DEALS_PER_ROUND, RANK_LABELS, TARGET_SCORE, Card, Game, Play
 
-FELT = "#0b6b3a"
-DARK = "#073d22"
-DEEPER = "#052e1a"
+FELT = "#154b3c"
+DARK = "#102f28"
+DEEPER = "#0c241f"
 CREAM = "#fdf6e3"
 INK = "#1b1b1b"
 RED = "#b22222"
-GOLD = "#d4af37"
+GOLD = "#e3bd70"
 MUTED = "#cfe3d6"
+RAIL = "#806848"
+SLOT = "#739384"
 FONT = "DejaVu Sans"
 
 
@@ -25,7 +28,7 @@ class CardView(tk.Canvas):
         self,
         parent: tk.Misc,
         card: Card | None = None,
-        face_down: bool = False,
+        back: tk.PhotoImage | None = None,
         command=None,
     ):
         super().__init__(
@@ -38,7 +41,7 @@ class CardView(tk.Canvas):
             takefocus=1 if command is not None else 0,
         )
         self.card = card
-        self.face_down = face_down
+        self.back = back
         self.command = command
         self._border = None
         self._focused = False
@@ -57,20 +60,9 @@ class CardView(tk.Canvas):
     def _draw(self) -> None:
         self.delete("all")
         width, height = self.WIDTH, self.HEIGHT
-        if self.face_down:
-            self.create_rectangle(
-                2, 2, width - 2, height - 2, fill="#7a1f1f", outline=GOLD, width=2
-            )
-            self.create_rectangle(
-                8, 8, width - 8, height - 8, outline="#f3e3b3", width=1
-            )
-            self.create_text(
-                width / 2,
-                height / 2,
-                text="✦",
-                fill=GOLD,
-                font=(FONT, 30),
-            )
+        self.create_rectangle(6, 6, width - 1, height - 1, fill=DARK, outline="")
+        if self.back is not None:
+            self.create_image(width / 2, height / 2, image=self.back)
             return
 
         assert self.card is not None
@@ -146,9 +138,15 @@ class ChkobbaGUI(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Chkobba — vous contre l'IA")
-        self.geometry("1150x800")
-        self.minsize(1000, 720)
-        self.configure(bg=FELT)
+        self.geometry("1160x800")
+        self.minsize(1080, 740)
+        self.configure(bg=DEEPER)
+
+        source = tk.PhotoImage(
+            master=self, file=str(Path(__file__).with_name("dos-carte-v2.png"))
+        )
+        self.card_back = source.subsample(19)
+        self.stack_back = self.card_back.subsample(2)
 
         self.game = Game()
         self.ai = ChkobbaAI()
@@ -201,19 +199,24 @@ class ChkobbaGUI(tk.Tk):
             cursor="hand2",
         ).pack(side="right", padx=18)
 
-        play = tk.Frame(self, bg=FELT)
-        play.grid(row=1, column=0, sticky="nsew", padx=16, pady=8)
+        play = tk.Frame(
+            self, bg=FELT, highlightthickness=2, highlightbackground=RAIL, pady=8
+        )
+        play.grid(row=1, column=0, sticky="nsew", padx=16, pady=12)
+        play.grid_columnconfigure(0, weight=1)
+        play.grid_rowconfigure(1, weight=1)
 
-        ai_zone = tk.Frame(play, bg=FELT)
-        ai_zone.pack(fill="x")
-        tk.Label(
-            ai_zone, text="IA", font=(FONT, 13, "bold"), fg=MUTED, bg=FELT
-        ).pack()
-        self.ai_hand_frame = tk.Frame(ai_zone, bg=FELT)
-        self.ai_hand_frame.pack(pady=4)
+        self.pile_views = []
+        self.pile_vars = []
+        self.human_hand_frame = self._build_seat(play, 2, "VOTRE MAIN", "Votre pli")
+        self.ai_hand_frame = self._build_seat(play, 0, "MAIN DE L’IA", "Pli de l’IA")
 
         table_zone = tk.Frame(play, bg=FELT)
-        table_zone.pack(fill="both", expand=True)
+        table_zone.grid(row=1, column=0, sticky="nsew", padx=8)
+        tk.Label(
+            table_zone, text="◆  TABLE DE JEU  ◆", font=(FONT, 11, "bold"),
+            fg=GOLD, bg=FELT,
+        ).pack()
         self.final_var = tk.StringVar()
         tk.Label(
             table_zone,
@@ -230,22 +233,21 @@ class ChkobbaGUI(tk.Tk):
             fg=GOLD,
             bg=FELT,
         ).pack()
-        self.table_holder = tk.Frame(table_zone, bg=FELT)
-        self.table_holder.pack(expand=True)
-        self.table_frame = tk.Frame(self.table_holder, bg=FELT)
-        self.table_frame.pack()
-
-        human_zone = tk.Frame(play, bg=FELT)
-        human_zone.pack(fill="x")
-        self.human_hand_frame = tk.Frame(human_zone, bg=FELT)
-        self.human_hand_frame.pack(pady=4)
+        table_holder = tk.Frame(table_zone, bg=FELT)
+        table_holder.pack(fill="both", expand=True)
+        deck = tk.Frame(table_holder, bg=FELT)
+        deck.pack(side="left")
+        self.deck_view = tk.Canvas(
+            deck, width=60, height=68, bg=FELT, highlightthickness=0
+        )
+        self.deck_view.pack()
+        self.deck_var = tk.StringVar()
         tk.Label(
-            human_zone,
-            text="Votre main — cliquez sur une carte",
-            font=(FONT, 12, "bold"),
-            fg=MUTED,
-            bg=FELT,
+            deck, textvariable=self.deck_var, font=(FONT, 10, "bold"),
+            fg=MUTED, bg=FELT,
         ).pack()
+        self.table_frame = tk.Frame(table_holder, bg=FELT)
+        self.table_frame.pack(expand=True)
 
         sidebar = tk.Frame(self, bg=DARK, width=340)
         sidebar.grid(row=1, column=1, sticky="nsew")
@@ -255,7 +257,6 @@ class ChkobbaGUI(tk.Tk):
         self.human_stats_var = tk.StringVar()
         self.ai_stats_var = tk.StringVar()
         self.round_var = tk.StringVar()
-        self.deck_var = tk.StringVar()
         self.last_move_var = tk.StringVar(value="—")
         self._score_block(sidebar, "Vous", self.human_score_var, self.human_stats_var)
         self._score_block(sidebar, "IA", self.ai_score_var, self.ai_stats_var)
@@ -266,13 +267,6 @@ class ChkobbaGUI(tk.Tk):
             fg=MUTED,
             bg=DARK,
         ).pack(anchor="w", padx=16, pady=(10, 0))
-        tk.Label(
-            sidebar,
-            textvariable=self.deck_var,
-            font=(FONT, 11),
-            fg=MUTED,
-            bg=DARK,
-        ).pack(anchor="w", padx=16)
         tk.Label(
             sidebar, text="Dernier coup", font=(FONT, 12, "bold"), fg=GOLD, bg=DARK
         ).pack(anchor="w", padx=16, pady=(14, 2))
@@ -316,6 +310,36 @@ class ChkobbaGUI(tk.Tk):
             pady=7,
         ).grid(row=2, column=0, columnspan=2, sticky="ew")
 
+    def _build_seat(
+        self, parent: tk.Frame, row: int, title: str, pile_title: str
+    ) -> tk.Frame:
+        seat = tk.Frame(parent, bg=FELT)
+        seat.grid(row=row, column=0, sticky="ew", padx=12)
+        seat.grid_columnconfigure(1, weight=1)
+        seat.grid_columnconfigure(0, minsize=176)
+        hand = tk.Frame(seat, bg=FELT)
+        hand.grid(row=0, column=1, sticky="n")
+        tk.Label(
+            hand, text=title, font=(FONT, 11, "bold"), fg=GOLD, bg=FELT
+        ).pack(pady=(0, 4))
+        cards = tk.Frame(hand, bg=FELT, height=CardView.HEIGHT)
+        cards.pack()
+
+        pile = tk.Frame(seat, bg=FELT)
+        pile.grid(row=0, column=2, sticky="n")
+        summary = tk.StringVar()
+        tk.Label(
+            pile, text=f"◆ {pile_title}", font=(FONT, 11, "bold"), fg=GOLD, bg=FELT
+        ).pack()
+        view = tk.Canvas(pile, width=176, height=129, bg=FELT, highlightthickness=0)
+        view.pack()
+        tk.Label(
+            pile, textvariable=summary, font=(FONT, 10), fg=MUTED, bg=FELT
+        ).pack()
+        self.pile_views.append(view)
+        self.pile_vars.append(summary)
+        return cards
+
     def _score_block(
         self,
         parent: tk.Misc,
@@ -323,30 +347,30 @@ class ChkobbaGUI(tk.Tk):
         score_var: tk.StringVar,
         stats_var: tk.StringVar,
     ) -> None:
-        frame = tk.Frame(parent, bg=DARK)
+        frame = tk.Frame(parent, bg=DEEPER, padx=10, pady=6)
         frame.pack(fill="x", padx=16, pady=(12, 0))
-        head = tk.Frame(frame, bg=DARK)
+        head = tk.Frame(frame, bg=DEEPER)
         head.pack(fill="x")
         tk.Label(
             head,
             text=title,
             font=(FONT, 14, "bold"),
             fg=CREAM,
-            bg=DARK,
+            bg=DEEPER,
         ).pack(side="left")
         tk.Label(
             head,
             textvariable=score_var,
             font=(FONT, 22, "bold"),
             fg=GOLD,
-            bg=DARK,
+            bg=DEEPER,
         ).pack(side="right")
         tk.Label(
             frame,
             textvariable=stats_var,
             font=(FONT, 10),
             fg=MUTED,
-            bg=DARK,
+            bg=DEEPER,
             justify="left",
         ).pack(anchor="w")
 
@@ -355,6 +379,7 @@ class ChkobbaGUI(tk.Tk):
     def refresh(self) -> None:
         self._refresh_hands()
         self._refresh_table()
+        self._refresh_stacks()
         self._refresh_panels()
         self._refresh_status()
 
@@ -366,7 +391,7 @@ class ChkobbaGUI(tk.Tk):
     def _refresh_hands(self) -> None:
         self._clear(self.ai_hand_frame)
         for _ in self.game.hands[1]:
-            CardView(self.ai_hand_frame, face_down=True).pack(side="left", padx=4)
+            CardView(self.ai_hand_frame, back=self.card_back).pack(side="left", padx=4)
         self._clear(self.human_hand_frame)
         self.human_views: list[CardView] = []
         for card in self.game.hands[0]:
@@ -397,8 +422,40 @@ class ChkobbaGUI(tk.Tk):
             return
         for index, card in enumerate(self.game.table):
             CardView(self.table_frame, card=card).grid(
-                row=index // 8, column=index % 8, padx=4, pady=4
+                row=index // 7, column=index % 7, padx=3, pady=3
             )
+
+    def _draw_stack(self, view: tk.Canvas, count: int, x: int, y: int) -> None:
+        view.delete("all")
+        if not count:
+            view.create_rectangle(
+                x, y, x + self.stack_back.width(), y + self.stack_back.height(),
+                outline=SLOT, dash=(3, 3),
+            )
+        for offset in range(min(count, 3) - 1, -1, -1):
+            view.create_image(
+                x + 3 * offset, y + 3 * offset, image=self.stack_back,
+                anchor="nw", tags="card-back",
+            )
+
+    def _refresh_stacks(self) -> None:
+        deck_count = len(self.game.deck)
+        self._draw_stack(self.deck_view, deck_count, 9, 3)
+        self.deck_var.set(f"Pioche · {deck_count}")
+        for player, view in enumerate(self.pile_views):
+            count = len(self.game.captured[player])
+            markers = self.game.chkobba_cards[player]
+            self.pile_vars[player].set(f"Cartes : {count} · Chkobbas : {len(markers)}")
+            self._draw_stack(view, count, 69, 14)
+            for index, card in enumerate(markers):
+                x = 3 + (index % 5) * 29
+                y = 31 + (index // 5) * 22
+                view.create_rectangle(x, y, x + 55, y + 30, fill=CREAM, outline=GOLD)
+                view.create_text(
+                    x + 4, y + 11, anchor="w", text=str(card),
+                    fill=RED if card.suit in "♥♦" else INK,
+                    font=(FONT, 10, "bold"), tags="chkobba-label",
+                )
 
     def _stats_for(self, player: int) -> str:
         cards = self.game.captured[player]
@@ -419,7 +476,6 @@ class ChkobbaGUI(tk.Tk):
             f"Manche {self.game.round_number} · distribution "
             f"{self.game.deal_index}/{DEALS_PER_ROUND}"
         )
-        self.deck_var.set(f"Pioche : {len(self.game.deck)} cartes")
 
     def _refresh_status(self) -> None:
         if self.game.phase == "playing":

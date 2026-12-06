@@ -98,9 +98,11 @@ manche ; vous commencez la première.
 ## L'interface
 
 - Main de l'IA face cachée en haut, table au centre, votre main en bas.
+- La pioche et les plis reprennent le dos de carte de la main de l'IA. Les
+  cartes qui ont fait chkobba restent visibles en travers du pli de leur joueur.
 - Clic sur une carte pour jouer. Si plusieurs prises minimales sont possibles,
   une boîte de dialogue les propose.
-- Panneau de droite : scores, cartes, carreaux, 7, 7♦, chkobbas, pioche,
+- Panneau de droite : scores, cartes, carreaux, 7, 7♦, chkobbas,
   dernier coup et journal de la manche.
 - Bandeau **DERNIER TOUR — PAS DE CHKOBBA** pendant la sixième distribution.
 - Récapitulatif des points à la fin de chaque manche, puis bouton
