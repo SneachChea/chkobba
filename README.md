@@ -24,12 +24,23 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 uv run chkobba
 ```
 
-Si Tkinter manque ou se plaint d'un `init.tcl` introuvable, réinstallez le
-Python géré par uv — les distributions anciennes avaient un Tcl/Tk cassé :
+Pas de Tkinter ? Deux cas :
 
-```bash
-uv python install --reinstall
-```
+- `No module named '_tkinter'` — uv a réutilisé le Python du système, qui
+  n'embarque pas Tk (Homebrew sur macOS, Debian/Ubuntu sans `python3-tk`).
+  Installez un Python géré par uv et recréez l'environnement dessus :
+
+  ```bash
+  uv python install 3.13
+  rm -rf .venv
+  ```
+
+- `Cannot find a usable init.tcl` — la distribution Python gérée date
+  d'avant la réparation de Tcl/Tk ; réinstallez-la :
+
+  ```bash
+  uv python install --reinstall
+  ```
 
 ## Sans uv
 
