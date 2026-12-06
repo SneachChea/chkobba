@@ -1,6 +1,6 @@
 # Chkobba
 
-Jeu de Chkobba à deux joueurs : vous contre une IA de niveau moyen, avec une
+Jeu de Chkobba à deux joueurs : vous contre une IA à trois niveaux, avec une
 interface graphique en Python/Tkinter. Aucune dépendance externe.
 
 ## Lancer
@@ -18,6 +18,17 @@ Puis, depuis ce dossier :
 ```bash
 python3 -m chkobba
 ```
+
+## Niveaux de l'IA
+
+Le niveau se choisit dans l'en-tête ; **Moyen** est le niveau par défaut.
+
+- **Facile** : prend souvent les cartes, mais choisit sans tenir compte de leur
+  valeur et commet des gaffes.
+- **Moyen** : note chaque coup avec la valeur des cartes visibles (7♦, 7,
+  carreaux, 6) et les chkobbas.
+- **Difficile** : échantillonne les cartes non vues et simule la fin de la
+  manche avec l'IA moyenne pour choisir le coup le plus rentable.
 
 ## Règles implémentées
 
@@ -54,6 +65,7 @@ manche ; vous commencez la première.
 ## Interface
 
 - Main de l'IA face cachée en haut, table au centre, votre main en bas.
+- Sélecteur de niveau dans l'en-tête (Facile, Moyen, Difficile), Moyen par défaut.
 - Clic sur une carte pour jouer. Si plusieurs prises minimales sont possibles,
   une boîte de dialogue les propose.
 - Panneau de droite : scores, cartes, carreaux, 7, 7♦, chkobbas, pioche,
@@ -90,5 +102,5 @@ chkobba/
 
 ## Limites volontaires
 
-Pas de partie à 3 ou 4 joueurs, pas de jeu en ligne, pas de sauvegarde, pas
-d'IA forte ni de comptage des cartes. L'objectif de 21 points est fixe.
+Pas de partie à 3 ou 4 joueurs, pas de jeu en ligne, pas de sauvegarde.
+L'objectif de 21 points est fixe.

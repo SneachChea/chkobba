@@ -49,16 +49,22 @@ trois cartes par joueur ; les points de manche sont comptés à la fin.
 
 ## IA
 
-Niveau moyen, sans connaissance de la main adverse. Elle énumère les coups
-légaux et note chacun :
+Trois niveaux, sans connaissance de la main adverse ni du contenu réel de la
+pioche. Les trois partagent la même liste de coups légaux.
 
-- valeur de la prise : 7♦ très fort, autres 7, carreaux, 6, nombre de cartes ;
-- bonus de chkobba ;
-- bonus pour la dernière prise de la manche (elle ramasse le reste de la table) ;
-- un défaussement coûte d'autant plus que la carte est utile à la marque
-  (7♦, 7, carreaux, 6) ; les cartes basses sont préférées.
-
-Elle prend la meilleure note, avec un léger aléa pour éviter un jeu mécanique.
+- **Facile** : une chance sur deux de prendre la prise qui ramasse le plus de
+  cartes, sinon un coup légal au hasard. Elle ignore la valeur des cartes.
+- **Moyen** : elle note chaque coup :
+  - valeur de la prise : 7♦ très fort, autres 7, carreaux, 6, nombre de cartes ;
+  - bonus de chkobba ;
+  - bonus pour la dernière prise de la manche (elle ramasse le reste de la table) ;
+  - un défaussement coûte d'autant plus que la carte est utile à la marque
+    (7♦, 7, carreaux, 6) ; les cartes basses sont préférées.
+  Elle prend la meilleure note, avec un léger aléa pour éviter un jeu mécanique.
+- **Difficile** : elle déduit les cartes non vues (paquet complet moins sa main,
+  la table et les prises), en échantillonne 16 répartitions possibles entre la
+  main adverse et la pioche, puis simule la fin de la manche avec l'IA moyenne.
+  Elle choisit le coup dont l'écart de points moyen est le meilleur.
 
 ## Interface
 
@@ -69,13 +75,16 @@ Fenêtre Tkinter en français :
 - clic sur une carte pour jouer ; si plusieurs prises minimales existent, une
   boîte de dialogue propose les combinaisons ;
 - bandeau « Dernier tour — pas de chkobba » pendant la sixième distribution ;
+- sélecteur de niveau (Facile, Moyen, Difficile) dans l'en-tête, Moyen par
+  défaut ;
 - récapitulatif des points à la fin de chaque manche, puis manche suivante ;
 - bouton « Nouvelle partie ».
 
 ## Non-objectifs
 
 - Parties à 3 ou 4 joueurs, équipes, en ligne.
-- IA forte, recherche exhaustive, comptage des cartes.
+- IA parfaite ou recherche exhaustive ; l'IA difficile reste une heuristique
+  par simulation.
 - Sauvegarde des parties, animations, sons.
 - Rituel de coupe et choix de la carte tirée.
 

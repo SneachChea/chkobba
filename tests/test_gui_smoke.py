@@ -60,6 +60,20 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertIn(Card(8, "♠"), gui.game.table)
         gui.destroy()
 
+    def test_level_selector_switches_ai(self):
+        from chkobba.ai import ChkobbaAI, EasyAI, HardAI
+        from chkobba.gui import ChkobbaGUI
+
+        gui = ChkobbaGUI()
+        self.assertIsInstance(gui.ai, ChkobbaAI)
+        gui.level_var.set("Facile")
+        gui._level_changed()
+        self.assertIsInstance(gui.ai, EasyAI)
+        gui.level_var.set("Difficile")
+        gui._level_changed()
+        self.assertIsInstance(gui.ai, HardAI)
+        gui.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

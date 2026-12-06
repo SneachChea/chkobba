@@ -1,7 +1,7 @@
 import unittest
 
-from chkobba.ai import ChkobbaAI
-from chkobba.engine import Card, Game
+from chkobba.ai import ChkobbaAI, EasyAI, HardAI, make_ai
+from chkobba.engine import RANKS, SUITS, Card, Game
 
 
 class AITests(unittest.TestCase):
@@ -69,6 +69,77 @@ class AITests(unittest.TestCase):
         first = ChkobbaAI(seed=5).choose(state(Card(5, "♠")), 1)
         second = ChkobbaAI(seed=5).choose(state(Card(10, "♣")), 1)
         self.assertEqual(first, second)
+
+    def test_factory_returns_expected_levels(self):
+        self.assertIsInstance(make_ai("facile"), EasyAI)
+        self.assertIsInstance(make_ai("moyen"), ChkobbaAI)
+        self.assertIsInstance(make_ai("difficile"), HardAI)
+        with self.assertRaises(ValueError):
+            make_ai("expert")
+
+    def test_easy_ai_plays_legal_moves(self):
+        for seed in range(10):
+            game = Game(seed=seed)
+            ai = EasyAI(seed=seed)
+            while game.phase == "playing":
+                player = game.turn
+                card, capture = ai.choose(game, player)
+                options = game.legal_captures(card)
+                if options:
+                    self.assertIn(capture, options)
+                else:
+                    self.assertEqual(capture, ())
+                game.play(player, card, capture)
+
+    def test_hard_ai_ignores_hidden_cards(self):
+        full = [Card(rank, suit) for suit in SUITS for rank in RANKS]
+        own = full[0:2]
+        table = full[2:5]
+        captured = [full[5:13], full[13:21]]
+        hidden = full[21:23]
+        deck_a = full[22:]
+        deck_b = [full[21]] + full[23:]
+
+        def state(opponent_card, deck):
+            game = Game(seed=1)
+            game.hands = [[opponent_card], list(own)]
+            game.table = list(table)
+            game.captured = [list(captured[0]), list(captured[1])]
+            game.deck = list(deck)
+            game.chkobbas = [0, 0]
+            game.turn = 1
+            game.deal_index = 1
+            return game
+
+        old = HardAI.SIMULATIONS
+        HardAI.SIMULATIONS = 4
+        try:
+            first = HardAI(seed=7).choose(state(hidden[0], deck_a), 1)
+            second = HardAI(seed=7).choose(state(hidden[1], deck_b), 1)
+        finally:
+            HardAI.SIMULATIONS = old
+        self.assertEqual(first, second)
+
+    def test_hard_ai_plays_legal_moves(self):
+        old = HardAI.SIMULATIONS
+        HardAI.SIMULATIONS = 4
+        try:
+            game = Game(seed=11)
+            ai = HardAI(seed=11)
+            for _ in range(6):
+                if game.phase != "playing":
+                    break
+                player = game.turn
+                card, capture = ai.choose(game, player)
+                options = game.legal_captures(card)
+                if options:
+                    self.assertIn(capture, options)
+                else:
+                    self.assertEqual(capture, ())
+                game.play(player, card, capture)
+        finally:
+            HardAI.SIMULATIONS = old
+        self.assertIn(game.phase, {"playing", "round_over", "game_over"})
 
 
 if __name__ == "__main__":
