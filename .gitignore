@@ -1,3 +1,21 @@
 __pycache__/
 *.py[cod]
 .superpowers/
+
+# environnements virtuels
+.venv/
+venv/
+
+# artefacts locaux
+.env
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+graphify-out/
+
+# éditeurs et OS
+.DS_Store
+.idea/
+.vscode/
