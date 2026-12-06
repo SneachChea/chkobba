@@ -100,6 +100,8 @@ manche ; vous commencez la première.
 - Main de l'IA face cachée en haut, table au centre, votre main en bas.
 - La pioche et les plis reprennent le dos de carte de la main de l'IA. Les
   cartes qui ont fait chkobba restent visibles en travers du pli de leur joueur.
+- Quand l'IA joue, sa carte glisse face visible jusqu'à la table. Les cartes
+  qu'elle prend sont surlignées avant de rejoindre son pli.
 - Clic sur une carte pour jouer. Si plusieurs prises minimales sont possibles,
   une boîte de dialogue les propose.
 - Panneau de droite : scores, cartes, carreaux, 7, 7♦, chkobbas,

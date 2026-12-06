@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tkinter as tk
+from math import cos, radians, sin
 from pathlib import Path
 
 from .ai import ChkobbaAI
@@ -80,6 +81,7 @@ class CardView(tk.Canvas):
             fill=CREAM,
             outline=GOLD if special else "#2b2b2b",
             width=3 if special else 1,
+            tags="card-face",
         )
         rank = RANK_LABELS.get(self.card.rank, str(self.card.rank))
         self.create_text(
@@ -158,6 +160,8 @@ class ChkobbaGUI(tk.Tk):
         self.ai = ChkobbaAI()
         self._dialog: tk.Toplevel | None = None
         self._flash_job = None
+        self._ai_job: str | None = None
+        self._ai_preview: CardView | None = None
         self._generation = 0
         self._announced_last_deal = False
 
@@ -252,6 +256,8 @@ class ChkobbaGUI(tk.Tk):
             deck, textvariable=self.deck_var, font=(FONT, 10, "bold"),
             fg=MUTED, bg=FELT,
         ).pack()
+        self.ai_play_slot = tk.Frame(table_holder, width=64, height=82, bg=FELT)
+        self.ai_play_slot.pack(side="right")
         self.table_frame = tk.Frame(table_holder, bg=FELT)
         self.table_frame.pack(expand=True)
 
@@ -427,7 +433,7 @@ class ChkobbaGUI(tk.Tk):
             ).pack(pady=20)
             return
         columns = 7
-        compact = len(self.game.table) > columns
+        compact = len(self.game.table) >= columns
         for index, card in enumerate(self.game.table):
             CardView(self.table_frame, card=card, compact=compact).grid(
                 row=index // columns, column=index % columns, padx=3, pady=3
@@ -454,16 +460,35 @@ class ChkobbaGUI(tk.Tk):
             count = len(self.game.captured[player])
             markers = self.game.chkobba_cards[player]
             self.pile_vars[player].set(f"Cartes : {count} · Chkobbas : {len(markers)}")
-            self._draw_stack(view, count, 30, 7)
+            self._draw_stack(view, count, 16, 7)
             for index, card in enumerate(markers):
-                x = 4 + (index % 5) * 30
-                y = 25 + (index // 5) * 20
-                view.create_rectangle(x, y, x + 55, y + 28, fill=CREAM, outline=GOLD)
-                view.create_text(
-                    x + 4, y + 11, anchor="w", text=str(card),
-                    fill=RED if card.suit in "♥♦" else INK,
-                    font=(FONT, 9, "bold"), tags="chkobba-label",
-                )
+                self._draw_chkobba(view, card, index)
+
+    @staticmethod
+    def _draw_chkobba(view: tk.Canvas, card: Card, index: int) -> None:
+        x = 32 + (index % 5) * 29
+        y = 30 + (index // 5) * 20
+        angle = 9 if index % 2 == 0 else -7
+        cosine, sine = cos(radians(angle)), sin(radians(angle))
+
+        def point(dx: int, dy: int) -> tuple[float, float]:
+            return x + dx * cosine + dy * sine, y - dx * sine + dy * cosine
+
+        corners = (
+            (-25, -16), (25, -16), (28, -13), (28, 13),
+            (25, 16), (-25, 16), (-28, 13), (-28, -13),
+        )
+        face = [point(dx, dy) for dx, dy in corners]
+        view.create_polygon([(px + 1, py + 2) for px, py in face], fill=DARK)
+        view.create_polygon(face, fill=CREAM, outline=RAIL, tags="chkobba-card")
+        color = RED if card.suit in "♥♦" else INK
+        view.create_text(
+            *point(-14, -10), text=str(card), angle=angle, fill=color,
+            font=(FONT, 8, "bold"), tags="chkobba-label",
+        )
+        view.create_text(
+            *point(9, 1), text=card.suit, angle=angle, fill=color, font=(FONT, 15),
+        )
 
     def _stats_for(self, player: int) -> str:
         cards = self.game.captured[player]
@@ -613,16 +638,67 @@ class ChkobbaGUI(tk.Tk):
         return message
 
     def _schedule_ai(self) -> None:
-        generation = self._generation
-        self.after(600, lambda: self._ai_turn(generation))
+        self._ai_job = self.after(120, self._ai_turn, self._generation)
 
     def _ai_turn(self, generation: int) -> None:
         if generation != self._generation:
             return
-        if self.game.phase != "playing" or self.game.turn != 1:
+        if self.game.phase != "playing" or self.game.turn != 1 or self._ai_preview is not None:
             return
         card, capture = self.ai.choose(self.game, 1)
-        self._apply_play(1, card, capture)
+        source = self.ai_hand_frame.winfo_children()[self.game.hands[1].index(card)]
+        source.delete("all")
+        preview = CardView(self, card=card, compact=True)
+        self._ai_preview = preview
+        self.status_var.set(f"L’IA joue {card}…")
+
+        def center(widget: tk.Widget) -> tuple[float, float]:
+            return (
+                widget.winfo_rootx() - self.winfo_rootx() + widget.winfo_width() / 2,
+                widget.winfo_rooty() - self.winfo_rooty() + widget.winfo_height() / 2,
+            )
+
+        def finish() -> None:
+            self._stop_ai_animation()
+            self._apply_play(1, card, capture)
+
+        def move(frame: int) -> None:
+            if frame < 9:
+                progress = 1 - (1 - frame / 9) ** 2
+                start_x, start_y = center(source)
+                end_x, end_y = center(self.ai_play_slot)
+                preview.place(
+                    x=round(start_x + (end_x - start_x) * progress),
+                    y=round(start_y + (end_y - start_y) * progress),
+                    anchor="center",
+                )
+                self._ai_job = self.after(24, move, frame + 1)
+                return
+
+            preview.place(
+                in_=self.ai_play_slot, x=0, y=0, relx=0.5, rely=0.5, anchor="center"
+            )
+            for view in self.table_frame.winfo_children():
+                if isinstance(view, CardView) and view.card in capture:
+                    view.addtag_withtag("ai-capture", "card-face")
+                    view.itemconfigure("ai-capture", outline="#8ef5cd", width=4)
+            self._ai_job = self.after(620 if capture else 430, finish)
+
+        move(0)
+        # Canvas.lift raises items; use the widget method for the moving card.
+        tk.Misc.tkraise(preview)
+
+    def _stop_ai_animation(self) -> None:
+        if self._ai_job is not None:
+            self.after_cancel(self._ai_job)
+            self._ai_job = None
+        if self._ai_preview is not None:
+            self._ai_preview.destroy()
+            self._ai_preview = None
+
+    def destroy(self) -> None:
+        self._stop_ai_animation()
+        super().destroy()
 
     # Journal, annonces, dialogues
 
@@ -767,6 +843,7 @@ class ChkobbaGUI(tk.Tk):
 
     def _new_game(self) -> None:
         self._close_dialog()
+        self._stop_ai_animation()
         self._generation += 1
         self.game = Game()
         self.ai = ChkobbaAI()
