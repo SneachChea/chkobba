@@ -35,6 +35,16 @@ class Card:
         return self.label
 
 
+@dataclass
+class Play:
+    player: int
+    card: Card
+    captured: tuple[Card, ...]
+    chkobba: bool
+    final: bool
+    leftovers_to: int | None
+
+
 class Game:
     """Partie à deux joueurs : joueur 0 = humain, joueur 1 = IA."""
 
@@ -108,3 +118,69 @@ class Game:
 
         search(0, card.rank, [])
         return captures
+
+    @property
+    def is_last_deal(self) -> bool:
+        return self.deal_index == DEALS_PER_ROUND
+
+    def play(
+        self, player: int, card: Card, capture: tuple[Card, ...] = ()
+    ) -> Play:
+        if self.phase != "playing":
+            raise ValueError("la manche n'est pas en cours")
+        if player != self.turn:
+            raise ValueError("ce n'est pas le tour de ce joueur")
+        if card not in self.hands[player]:
+            raise ValueError("carte absente de la main")
+
+        options = self.legal_captures(card)
+        chosen = tuple(capture)
+        if options:
+            if not chosen:
+                if len(options) > 1:
+                    raise ValueError("plusieurs prises possibles, choix requis")
+                chosen = options[0]
+            elif chosen not in options:
+                raise ValueError("prise illégale")
+        elif chosen:
+            raise ValueError("prise illégale")
+
+        self.hands[player].remove(card)
+        for taken in chosen:
+            self.table.remove(taken)
+        if chosen:
+            self.captured[player].append(card)
+            self.captured[player].extend(chosen)
+            self.last_capture = player
+        else:
+            self.table.append(card)
+
+        final = not self.deck and not self.hands[0] and not self.hands[1]
+        chkobba = bool(chosen) and not self.table and not final
+        if chkobba:
+            self.chkobbas[player] += 1
+            self.chkobba_cards[player].append(card)
+
+        leftovers_to = None
+        if final:
+            if self.table and self.last_capture is not None:
+                leftovers_to = self.last_capture
+                self.captured[leftovers_to].extend(self.table)
+            self.table.clear()
+            self.finish_round()
+        else:
+            if not self.hands[0] and not self.hands[1] and self.deck:
+                self.deal_index += 1
+                self._deal_hands()
+            self.turn = 1 - player
+
+        play = Play(player, card, chosen, chkobba, final, leftovers_to)
+        self.last_play = play
+        return play
+
+    def _deal_hands(self) -> None:
+        for player in (0, 1):
+            self.hands[player].extend(self.deck.pop() for _ in range(HAND_SIZE))
+
+    def finish_round(self) -> None:
+        self.phase = "round_over"
