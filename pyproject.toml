@@ -1,0 +1,18 @@
+[project]
+name = "chkobba"
+version = "0.1.0"
+description = "Jeu de Chkobba à deux joueurs contre une IA, en Python/Tkinter."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+chkobba = "chkobba.gui:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "chkobba"
+module-root = ""
