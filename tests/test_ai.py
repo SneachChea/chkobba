@@ -21,6 +21,16 @@ class HiddenCards(list):
 
 
 class AITests(unittest.TestCase):
+    def test_ai_keeps_valuable_cut_cards(self):
+        ai = ChkobbaAI()
+        self.assertTrue(ai.keep_cut(Card(7, "♦")))
+        self.assertTrue(ai.keep_cut(Card(6, "♥")))
+        self.assertFalse(ai.keep_cut(Card(2, "♠")))
+
+    def test_all_levels_choose_a_cut(self):
+        for ai in (ChkobbaAI(), EasyAI(), HardAI()):
+            self.assertIsInstance(ai.keep_cut(Card(2, "♠")), bool)
+
     def test_ai_prefers_seven_of_diamonds_among_equal_sums(self):
         game = Game(seed=1)
         game.table = [Card(7, "♦"), Card(1, "♣"), Card(7, "♥"), Card(1, "♠")]
@@ -42,6 +52,7 @@ class AITests(unittest.TestCase):
         game.chkobbas = [0, 0]
         game.deck = [Card(4, "♣")]
         game.turn = 1
+        game.phase = "playing"
         card, capture = ChkobbaAI(seed=3).choose(game, 1)
         self.assertTrue(capture)
         game.play(1, card, capture)
@@ -62,13 +73,15 @@ class AITests(unittest.TestCase):
     def test_ai_move_is_legal_and_plays(self):
         game = Game(seed=2)
         ai = ChkobbaAI(seed=2)
+        while not game.choose_cut(ai.keep_cut(game.cut_card)):
+            pass
         for _ in range(12):
             if game.phase != "playing":
                 break
             player = game.turn
             card, capture = ai.choose(game, player)
             game.play(player, card, capture)
-        self.assertIn(game.phase, {"playing", "round_over", "game_over"})
+        self.assertIsNotNone(game.last_play)
 
     def test_ai_ignores_opponent_hand_contents(self):
         def state(opponent_card):
@@ -97,6 +110,8 @@ class AITests(unittest.TestCase):
         for seed in range(10):
             game = Game(seed=seed)
             ai = EasyAI(seed=seed)
+            while not game.choose_cut(ai.keep_cut(game.cut_card)):
+                pass
             while game.phase == "playing":
                 player = game.turn
                 card, capture = ai.choose(game, player)
@@ -123,6 +138,7 @@ class AITests(unittest.TestCase):
             game.captured = [list(captured[0]), list(captured[1])]
             game.deck = list(deck)
             game.chkobbas = [0, 0]
+            game.phase = "playing"
             game.turn = 1
             game.deal_index = 1
             return game
@@ -150,6 +166,7 @@ class AITests(unittest.TestCase):
         game.captured = [list(captured[0]), list(captured[1])]
         game.deck = HiddenCards(deck)
         game.chkobbas = [0, 0]
+        game.phase = "playing"
         game.turn = 1
         game.deal_index = 1
 
@@ -167,6 +184,8 @@ class AITests(unittest.TestCase):
         try:
             game = Game(seed=11)
             ai = HardAI(seed=11)
+            while not game.choose_cut(ai.keep_cut(game.cut_card)):
+                pass
             for _ in range(6):
                 if game.phase != "playing":
                     break

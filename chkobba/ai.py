@@ -8,6 +8,20 @@ from .engine import RANKS, SUITS, Card, Game
 ALL_CARDS = tuple(Card(rank, suit) for suit in SUITS for rank in RANKS)
 
 
+def _card_value(card: Card) -> float:
+    """Valeur stratégique d'une carte : la donner à l'adversaire coûte cher."""
+    value = 0.4
+    if card.is_seven_of_diamonds:
+        value += 30
+    elif card.rank == 7:
+        value += 8
+    if card.suit == "♦":
+        value += 2
+    if card.rank == 6:
+        value += 2
+    return value
+
+
 def _legal_moves(
     game: Game, player: int
 ) -> list[tuple[Card, tuple[Card, ...]]]:
@@ -27,6 +41,9 @@ class ChkobbaAI:
 
     def __init__(self, seed: int | None = None):
         self.rng = random.Random(seed)
+
+    def keep_cut(self, card: Card) -> bool:
+        return _card_value(card) >= 2
 
     def choose(
         self, game: Game, player: int = 1
@@ -55,19 +72,6 @@ class ChkobbaAI:
             and len(game.hands[1 - player]) == 0
         )
 
-    def _keep_value(self, card: Card) -> float:
-        """Valeur stratégique d'une carte : la donner à l'adversaire coûte cher."""
-        value = 0.4
-        if card.is_seven_of_diamonds:
-            value += 30
-        elif card.rank == 7:
-            value += 8
-        if card.suit == "♦":
-            value += 2
-        if card.rank == 6:
-            value += 2
-        return value
-
     def _capture_score(
         self,
         game: Game,
@@ -77,8 +81,8 @@ class ChkobbaAI:
     ) -> float:
         remaining = [other for other in game.table if other not in capture]
         final = self._is_final_play(game, player)
-        score = 2.0 + self._keep_value(card)
-        score += sum(self._keep_value(taken) for taken in capture)
+        score = 2.0 + _card_value(card)
+        score += sum(_card_value(taken) for taken in capture)
         if not remaining and not final:
             score += 8.0
         if final:
@@ -86,7 +90,7 @@ class ChkobbaAI:
         return score + self.rng.random() * 0.05
 
     def _discard_score(self, game: Game, card: Card) -> float:
-        return -self._keep_value(card) + self.rng.random() * 0.05
+        return -_card_value(card) + self.rng.random() * 0.05
 
 
 class EasyAI:
@@ -94,6 +98,9 @@ class EasyAI:
 
     def __init__(self, seed: int | None = None):
         self.rng = random.Random(seed)
+
+    def keep_cut(self, card: Card) -> bool:
+        return self.rng.random() < 0.5
 
     def choose(
         self, game: Game, player: int = 1
@@ -125,6 +132,7 @@ def _simulation_game(
     sim.turn = game.turn
     sim.phase = game.phase
     sim.round_result = None
+    sim.cut_card = None
     sim.table = list(game.table)
     sim.hands = [[], []]
     sim.hands[player] = list(game.hands[player])
@@ -149,6 +157,9 @@ class HardAI:
 
     def __init__(self, seed: int | None = None):
         self.rng = random.Random(seed)
+
+    def keep_cut(self, card: Card) -> bool:
+        return _card_value(card) >= 2
 
     def choose(
         self, game: Game, player: int = 1

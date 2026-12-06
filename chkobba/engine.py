@@ -63,10 +63,6 @@ class Game:
         self.scores = [0, 0]
         self.round_number = 0
         self.dealer = 0
-        self.starter = 0
-        self.turn = 0
-        self.phase = "playing"
-        self.round_result = None
         self.new_round()
 
     def new_round(self) -> None:
@@ -82,19 +78,47 @@ class Game:
         self.last_capture: int | None = None
         self.last_play = None
         self.round_result = None
-        self.phase = "playing"
-        self.deal_index = 1
+        self.phase = "cut"
+        self.deal_index = 0
+        self._shuffle_for_cut()
 
-        deck = [Card(rank, suit) for suit in SUITS for rank in RANKS]
-        while True:
-            self.rng.shuffle(deck)
-            table = deck[:TABLE_SIZE]
-            if max(Counter(card.rank for card in table).values()) < 3:
-                break
+    def _shuffle_for_cut(self) -> None:
+        self.deck = [Card(rank, suit) for suit in SUITS for rank in RANKS]
+        self.rng.shuffle(self.deck)
+        self.cut_card: Card | None = self.deck.pop()
+
+    def choose_cut(self, keep: bool) -> bool:
+        """Distribue la première donne ; False si le même joueur doit recouper."""
+        card = self.cut_card
+        if self.phase != "cut" or card is None:
+            raise ValueError("aucune coupe en attente")
+
+        deck = self.deck.copy()
+
+        def draw(count: int) -> list[Card]:
+            return [deck.pop() for _ in range(count)]
+
+        if keep:
+            starter_hand = [card, *draw(HAND_SIZE - 1)]
+            dealer_hand = draw(HAND_SIZE)
+            table = draw(TABLE_SIZE)
+        else:
+            table = [card, *draw(TABLE_SIZE - 1)]
+            starter_hand = draw(HAND_SIZE)
+            dealer_hand = draw(HAND_SIZE)
+
+        if max(Counter(card.rank for card in table).values()) >= 3:
+            self._shuffle_for_cut()
+            return False
+
         self.table = table
-        rest = deck[TABLE_SIZE:]
-        self.hands = [rest[:HAND_SIZE], rest[HAND_SIZE:2 * HAND_SIZE]]
-        self.deck = rest[2 * HAND_SIZE:]
+        self.hands[self.starter] = starter_hand
+        self.hands[self.dealer] = dealer_hand
+        self.deck = deck
+        self.cut_card = None
+        self.deal_index = 1
+        self.phase = "playing"
+        return True
 
     def legal_captures(
         self, card: Card, table: list[Card] | None = None

@@ -67,6 +67,8 @@ pioche. Les trois partagent la même liste de coups légaux.
   main adverse et la pioche, puis simule la fin de la manche avec l'IA moyenne.
   Elle choisit le coup dont l'écart de points moyen est le meilleur.
 
+Les trois niveaux décident aussi de garder ou poser la carte de coupe.
+
 ## Interface
 
 Fenêtre Tkinter en français :
