@@ -10,6 +10,9 @@ class ChkobbaAI:
     def __init__(self, seed: int | None = None):
         self.rng = random.Random(seed)
 
+    def keep_cut(self, card: Card) -> bool:
+        return self._keep_value(card) >= 2
+
     def choose(
         self, game: Game, player: int = 1
     ) -> tuple[Card, tuple[Card, ...]]:

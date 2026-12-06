@@ -1,10 +1,11 @@
 import unittest
 from collections import Counter
 
-from chkobba.engine import Card, Game
+from chkobba.engine import SUITS, Card, Game
 
 
 def rig(game, *, table, hand, other=(), deck=(), turn=0):
+    game.phase = "playing"
     game.table = list(table)
     game.hands = [list(hand), list(other)]
     game.deck = list(deck)
@@ -207,8 +208,50 @@ class PlayTests(unittest.TestCase):
 
 
 class DealTests(unittest.TestCase):
+    def test_cut_waits_before_dealing(self):
+        game = Game(seed=1)
+        self.assertEqual(game.phase, "cut")
+        self.assertIsInstance(game.cut_card, Card)
+        self.assertEqual(game.table, [])
+        self.assertEqual(game.hands, [[], []])
+        self.assertEqual(len(game.deck), 39)
+        with self.assertRaises(ValueError):
+            game.play(game.starter, game.cut_card)
+
+    def test_cut_card_goes_to_the_starter_or_the_table(self):
+        for keep in (True, False):
+            with self.subTest(keep=keep):
+                game = Game(seed=1)
+                self.assertEqual(game.phase, "cut")
+                card = game.cut_card
+                self.assertTrue(game.choose_cut(keep))
+                self.assertEqual(card in game.hands[game.starter], keep)
+                self.assertEqual(card in game.table, not keep)
+                self.assertNotIn(card, game.hands[game.dealer])
+                self.assertEqual(game.turn, game.starter)
+                self.assertEqual(game.deal_index, 1)
+                with self.assertRaises(ValueError):
+                    game.choose_cut(keep)
+
+    def test_triple_on_table_restarts_cut_without_changing_roles(self):
+        game = Game(seed=1)
+        self.assertEqual(game.phase, "cut")
+        matching = [
+            Card(game.cut_card.rank, suit) for suit in SUITS if suit != game.cut_card.suit
+        ][:2]
+        for card in matching:
+            game.deck.remove(card)
+        game.deck.extend(matching)
+        self.assertFalse(game.choose_cut(False))
+        self.assertEqual((game.round_number, game.dealer, game.starter), (1, 1, 0))
+        self.assertEqual(game.phase, "cut")
+        self.assertEqual(game.table, [])
+        self.assertEqual(game.hands, [[], []])
+        self.assertEqual(len(set(game.deck + [game.cut_card])), 40)
+
     def test_deck_has_40_unique_cards(self):
         game = Game(seed=1)
+        game.choose_cut(True)
         all_cards = game.deck + game.table + game.hands[0] + game.hands[1]
         self.assertEqual(len(all_cards), 40)
         self.assertEqual(len(set(all_cards)), 40)
@@ -216,6 +259,8 @@ class DealTests(unittest.TestCase):
     def test_initial_deal_shape_and_no_triple(self):
         for seed in range(100):
             game = Game(seed=seed)
+            while not game.choose_cut(False):
+                pass
             self.assertEqual(len(game.table), 4)
             self.assertEqual(len(game.hands[0]), 3)
             self.assertEqual(len(game.hands[1]), 3)

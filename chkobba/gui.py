@@ -423,6 +423,9 @@ class ChkobbaGUI(tk.Tk):
 
     def _refresh_table(self, incoming: Card | None = None) -> CardView | None:
         self._clear(self.table_frame)
+        if self.game.phase == "cut":
+            self._show_cut()
+            return None
         cards = self.game.table
         if incoming is not None:
             cards = [*cards, incoming]
@@ -445,6 +448,33 @@ class ChkobbaGUI(tk.Tk):
                 view.delete("all")
                 return view
         return None
+
+    def _show_cut(self) -> None:
+        card = self.game.cut_card
+        assert card is not None
+        human = self.game.starter == 0
+        tk.Label(
+            self.table_frame,
+            text="Votre carte de coupe" if human else "L’IA regarde sa carte de coupe…",
+            font=(FONT, 12, "bold"), fg=CREAM, bg=FELT,
+        ).pack(pady=(0, 6))
+        CardView(
+            self.table_frame, card=card if human else None,
+            back=None if human else self.card_back,
+        ).pack()
+        if human:
+            options = tk.Frame(self.table_frame, bg=FELT)
+            options.pack(pady=(8, 0))
+            for keep, label in ((True, "Garder"), (False, "Poser sur la table")):
+                button = tk.Button(
+                    options, text=label, command=lambda keep=keep: self._resolve_cut(keep),
+                    bg=GOLD if keep else CREAM, fg=DARK, activebackground=GOLD,
+                    relief="flat", padx=12, pady=4, font=(FONT, 11, "bold"),
+                    cursor="hand2",
+                )
+                button.pack(side="left", padx=4)
+                if keep:
+                    button.focus_set()
 
     def _draw_stack(self, view: tk.Canvas, count: int, x: int, y: int) -> None:
         view.delete("all")
@@ -517,13 +547,19 @@ class ChkobbaGUI(tk.Tk):
         self.ai_score_var.set(str(self.game.scores[1]))
         self.human_stats_var.set(self._stats_for(0))
         self.ai_stats_var.set(self._stats_for(1))
-        self.round_var.set(
-            f"Manche {self.game.round_number} · distribution "
-            f"{self.game.deal_index}/{DEALS_PER_ROUND}"
+        stage = (
+            "Coupe" if self.game.phase == "cut"
+            else f"distribution {self.game.deal_index}/{DEALS_PER_ROUND}"
         )
+        self.round_var.set(f"Manche {self.game.round_number} · {stage}")
 
     def _refresh_status(self) -> None:
-        if self.game.phase == "playing":
+        if self.game.phase == "cut":
+            self.status_var.set(
+                "À vous de garder la carte ou de la poser sur la table."
+                if self.game.starter == 0 else "L’IA choisit avant la distribution…"
+            )
+        elif self.game.phase == "playing":
             if self.game.turn == 0:
                 self.status_var.set("À vous de jouer — cliquez sur une carte.")
             else:
@@ -540,6 +576,24 @@ class ChkobbaGUI(tk.Tk):
             self._log("Dernier tour : aucune chkobba au dernier pli.")
 
     # Actions de jeu
+
+    def _resolve_cut(self, keep: bool) -> None:
+        card = self.game.cut_card
+        if card is None or self.game.phase != "cut":
+            return
+        dealt = self.game.choose_cut(keep)
+        if not dealt:
+            message = "Donne à refaire : trois cartes de même valeur."
+        elif self.game.starter == 0:
+            message = f"Coupe : vous {'gardez' if keep else 'posez'} {card}."
+        else:
+            message = "Coupe : l’IA garde la carte." if keep else f"Coupe : l’IA pose {card}."
+        self._log(message)
+        self.refresh()
+        if not dealt:
+            self._flash(message)
+        if self.game.turn == 1:
+            self._schedule_ai()
 
     def _human_play(self, card: Card) -> None:
         if self.game.phase != "playing" or self.game.turn != 0:
@@ -653,9 +707,14 @@ class ChkobbaGUI(tk.Tk):
         self._ai_job = self.after(120, self._ai_turn, self._generation)
 
     def _ai_turn(self, generation: int) -> None:
-        if generation != self._generation:
+        if generation != self._generation or self.game.turn != 1:
             return
-        if self.game.phase != "playing" or self.game.turn != 1 or self._ai_preview is not None:
+        if self.game.phase == "cut":
+            card = self.game.cut_card
+            assert card is not None
+            self._resolve_cut(self.ai.keep_cut(card))
+            return
+        if self.game.phase != "playing" or self._ai_preview is not None:
             return
         card, capture = self.ai.choose(self.game, 1)
         source = self.ai_hand_frame.winfo_children()[self.game.hands[1].index(card)]

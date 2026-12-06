@@ -11,13 +11,70 @@ class GuiSmokeTests(unittest.TestCase):
 
         gui = ChkobbaGUI()
         gui.update()
-        self.assertEqual(gui.game.phase, "playing")
+        self.assertEqual(gui.game.phase, "cut")
         gui.destroy()
 
-    def test_human_discard_updates_game(self):
+    def test_human_cut_shows_both_choices_and_deals_after_click(self):
+        from tkinter import Button
+
+        from chkobba.gui import CardView, ChkobbaGUI
+
+        gui = ChkobbaGUI()
+        self.addCleanup(gui.destroy)
+        for label in ("Garder", "Poser sur la table"):
+            with self.subTest(label=label):
+                gui.game = Game(seed=1)
+                gui.refresh()
+                card = gui.game.cut_card
+                views = gui.table_frame.winfo_children()
+                visible = next(view for view in views if isinstance(view, CardView))
+                self.assertEqual(visible.card, card)
+                options = next(view for view in views if view.winfo_class() == "Frame")
+                buttons = {
+                    child.cget("text"): child
+                    for child in options.winfo_children()
+                    if isinstance(child, Button)
+                }
+                buttons[label].invoke()
+                self.assertEqual(gui.game.phase, "playing")
+                self.assertEqual(card in gui.game.hands[0], label == "Garder")
+                self.assertEqual(card in gui.game.table, label == "Poser sur la table")
+
+    def test_ai_kept_cut_card_is_hidden(self):
+        from chkobba.gui import CardView, ChkobbaGUI
+
+        gui = ChkobbaGUI()
+        self.addCleanup(gui.destroy)
+        gui.game = Game(seed=1)
+        gui._next_round()
+        cut = Card(7, "♦")
+        gui.game.deck.append(gui.game.cut_card)
+        gui.game.deck.remove(cut)
+        gui.game.cut_card = cut
+        gui.refresh()
+
+        visible = next(
+            view for view in gui.table_frame.winfo_children() if isinstance(view, CardView)
+        )
+        self.assertIsNone(visible.card)
+        self.assertIsNotNone(visible.back)
+        self._wait_for_gui(gui, lambda: gui.game.phase == "playing")
+        self.assertIn(cut, gui.game.hands[1])
+        self.assertTrue(all(view.card is None for view in gui.ai_hand_frame.winfo_children()))
+        self.assertNotIn(str(cut), gui.log_text.get("1.0", "end"))
+
+    def _playing_window(self):
         from chkobba.gui import ChkobbaGUI
 
         gui = ChkobbaGUI()
+        self.addCleanup(gui.destroy)
+        gui.game = Game(seed=1)
+        gui.game.choose_cut(True)
+        gui.refresh()
+        return gui
+
+    def test_human_discard_updates_game(self):
+        gui = self._playing_window()
         gui.game.table = [Card(2, "♥")]
         gui.game.hands = [[Card(8, "♠")], [Card(3, "♣")]]
         gui.game.deck = [Card(4, "♦")]
@@ -26,21 +83,15 @@ class GuiSmokeTests(unittest.TestCase):
         gui._human_play(Card(8, "♠"))
         self.assertNotIn(Card(8, "♠"), gui.game.hands[0])
         self.assertIn(Card(8, "♠"), gui.game.table)
-        gui.destroy()
 
     def test_last_deal_banner(self):
-        from chkobba.gui import ChkobbaGUI
-
-        gui = ChkobbaGUI()
+        gui = self._playing_window()
         gui.game.deal_index = 6
         gui.refresh()
         self.assertIn("DERNIER TOUR", gui.final_var.get())
-        gui.destroy()
 
     def test_card_is_keyboard_playable(self):
-        from chkobba.gui import ChkobbaGUI
-
-        gui = ChkobbaGUI()
+        gui = self._playing_window()
         gui.game.table = [Card(2, "♥")]
         gui.game.hands = [[Card(8, "♠")], [Card(3, "♣")]]
         gui.game.deck = [Card(4, "♦")]
@@ -58,13 +109,9 @@ class GuiSmokeTests(unittest.TestCase):
         gui.update()
         self.assertNotIn(Card(8, "♠"), gui.game.hands[0])
         self.assertIn(Card(8, "♠"), gui.game.table)
-        gui.destroy()
 
     def test_hidden_hand_and_deck_show_card_back_image(self):
-        from chkobba.gui import ChkobbaGUI
-
-        gui = ChkobbaGUI()
-        self.addCleanup(gui.destroy)
+        gui = self._playing_window()
         hand_card = gui.ai_hand_frame.winfo_children()[0]
         self.assertIn("image", [hand_card.type(item) for item in hand_card.find_all()])
         self.assertTrue(hasattr(gui, "deck_view"), "La pioche doit être visible.")
@@ -74,10 +121,7 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertFalse(gui.deck_view.find_withtag("card-back"))
 
     def test_each_pile_shows_its_chkobba_until_next_round(self):
-        from chkobba.gui import ChkobbaGUI
-
-        gui = ChkobbaGUI()
-        self.addCleanup(gui.destroy)
+        gui = self._playing_window()
         self.assertTrue(hasattr(gui, "pile_views"), "Les deux plis doivent être visibles.")
 
         for player, card in ((0, Card(7, "♦")), (1, Card(4, "♣")), (0, Card(8, "♠"))):
@@ -121,10 +165,7 @@ class GuiSmokeTests(unittest.TestCase):
             self.assertFalse(pile.find_withtag("chkobba-label"))
 
     def test_second_table_row_fits_at_minimum_window_size(self):
-        from chkobba.gui import ChkobbaGUI
-
-        gui = ChkobbaGUI()
-        self.addCleanup(gui.destroy)
+        gui = self._playing_window()
         width, height = gui.minsize()
         gui.geometry(f"{width}x{height}")
         gui.game.deal_index = 6
@@ -162,10 +203,7 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertTrue(finished.get())
 
     def test_ai_reveals_its_play_and_highlights_capture_before_taking_it(self):
-        from chkobba.gui import ChkobbaGUI
-
-        gui = ChkobbaGUI()
-        self.addCleanup(gui.destroy)
+        gui = self._playing_window()
         played, hidden = Card(7, "♦"), Card(2, "♠")
         captured = [Card(3, "♥"), Card(4, "♣")]
         stays = Card(1, "♥")
@@ -199,10 +237,7 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertFalse(preview.winfo_exists())
 
     def test_ai_discard_joins_the_table_after_animation(self):
-        from chkobba.gui import ChkobbaGUI
-
-        gui = ChkobbaGUI()
-        self.addCleanup(gui.destroy)
+        gui = self._playing_window()
         played, stays = Card(9, "♠"), Card(2, "♥")
         gui.game.hands = [[Card(8, "♠")], [played]]
         gui.game.table = [stays]
@@ -229,10 +264,7 @@ class GuiSmokeTests(unittest.TestCase):
     def test_new_game_during_ai_capture_cancels_the_pending_play(self):
         import tkinter as tk
 
-        from chkobba.gui import ChkobbaGUI
-
-        gui = ChkobbaGUI()
-        self.addCleanup(gui.destroy)
+        gui = self._playing_window()
         played, taken, stays = Card(7, "♦"), Card(7, "♥"), Card(2, "♥")
         gui.game.hands = [[Card(8, "♠")], [played]]
         gui.game.table = [taken, stays]

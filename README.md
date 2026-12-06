@@ -61,8 +61,14 @@ Référence : [Chkobba sur Wikipédia](https://fr.wikipedia.org/wiki/Chkobba).
 
 **Le jeu.** 40 cartes : A=1, 2 à 7, D=8, V=9, R=10. Le 7♦ est la
 *sabʿa l-ḥayya*. Quatre cartes sur la table, trois par joueur, six
-distributions par manche. Une table initiale avec trois cartes de même valeur
-est redistribuée.
+distributions par manche.
+
+**La coupe.** Le joueur qui ne distribue pas regarde la carte de coupe.
+S'il la garde, il reçoit deux cartes de plus ; s'il la pose sur la table,
+elle compte parmi les quatre cartes de départ. Le joueur qui coupe commence,
+puis les rôles s'inversent à la manche suivante. Vous coupez en premier.
+Si trois cartes de même valeur se retrouvent sur la table à la première
+distribution, le même joueur coupe à nouveau après un mélange.
 
 **Prise par valeur égale prioritaire.** Si la carte jouée a la même valeur
 qu'une carte de la table, elle doit être prise ; les additions sont alors
@@ -91,12 +97,10 @@ pli, sans chkobba.
 Premier à 21 points. Si les deux atteignent 21 dans la même manche, le plus
 haut total gagne ; à égalité, une manche supplémentaire.
 
-Simplification : le rituel de coupe est remplacé par une distribution
-aléatoire équivalente. Le premier joueur et le donneur alternent à chaque
-manche ; vous commencez la première.
-
 ## L'interface
 
+- Quand c'est à vous de couper, choisissez « Garder » ou « Poser sur la
+  table ». Quand l'IA coupe, sa carte reste cachée tant qu'elle ne la pose pas.
 - Main de l'IA face cachée en haut, table au centre, votre main en bas.
 - La pioche et les plis reprennent le dos de carte de la main de l'IA. Les
   cartes qui ont fait chkobba restent visibles en travers du pli de leur joueur.
