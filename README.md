@@ -1,17 +1,42 @@
 # Chkobba
 
-Jeu de Chkobba à deux joueurs : vous contre une IA de niveau moyen, avec une
-interface graphique en Python/Tkinter. Aucune dépendance externe.
+Le **chkobba**, jeu de cartes tunisien par excellence, se joue ici contre une
+IA de niveau moyen, dans une fenêtre Tkinter. Aucune dépendance à installer :
+un Python récent suffit, tout le reste est déjà dans le repo.
 
-## Lancer
+## Démarrer en deux commandes
 
-Python 3.10 ou plus récent (testé avec 3.13).
+La voie rapide passe par [uv](https://docs.astral.sh/uv/), le gestionnaire
+Python d'Astral — il télécharge au besoin un Python 3.10+ compatible et lance
+le jeu dans sa foulée.
 
-Sous Debian/Ubuntu, installer Tkinter une fois :
+**macOS / Linux :**
 
 ```bash
-sudo apt install python3-tk
+curl -LsSf https://astral.sh/uv/install.sh | sh
+uv run chkobba
 ```
+
+**Windows :**
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+uv run chkobba
+```
+
+Si Tkinter manque ou se plaint d'un `init.tcl` introuvable, réinstallez le
+Python géré par uv — les distributions anciennes avaient un Tcl/Tk cassé :
+
+```bash
+uv python install --reinstall
+```
+
+## Sans uv
+
+Python 3.10 ou plus récent (testé avec 3.13), avec Tkinter :
+
+- macOS (Homebrew) : `brew install python-tk` (Tk n'est pas inclus) ;
+- Debian/Ubuntu : `sudo apt install python3-tk`.
 
 Puis, depuis ce dossier :
 
@@ -19,39 +44,47 @@ Puis, depuis ce dossier :
 python3 -m chkobba
 ```
 
-## Règles implémentées
+## Les règles
 
 Référence : [Chkobba sur Wikipédia](https://fr.wikipedia.org/wiki/Chkobba).
 
-- 40 cartes : A=1, 2 à 7, D=8, V=9, R=10. Le 7♦ est la *sabʿa l-ḥayya*.
-- Quatre cartes sur la table, trois par joueur, six distributions par manche.
-  Une table initiale avec trois cartes de même valeur est redistribuée.
-- **Prise par valeur égale prioritaire.** Si la carte jouée a la même valeur
-  qu'une carte de la table, elle doit être prise ; les additions sont alors
-  interdites pour ce coup. S'il y a plusieurs copies, le joueur choisit.
-- **Additions minimales.** Sans carte de même valeur, il faut prendre une somme
-  égale à la carte jouée. Si plusieurs sommes existent, seules celles qui
-  utilisent le moins de cartes sont autorisées. Exemple : avec un 8, `6 + 2`
-  est prioritaire sur `4 + 3 + 1`. À taille égale, le joueur choisit.
-- **Chkobba.** Vider entièrement la table par une prise rapporte 1 point.
-  Aucune chkobba sur le dernier pli de la manche ; le dernier tour est annoncé
-  dans l'interface. Une prise qui vide la table à l'avant-dernier coup compte.
-- **Fin de manche.** Les cartes restant sur la table vont à l'auteur du dernier
-  pli, sans chkobba.
-- **Points de manche** :
-  - *kārṭa* : le plus de cartes ; égalité → personne ;
-  - *dīnārī* : le plus de carreaux ; égalité → personne ;
-  - *barmīla* : le plus de 7, départagé au nombre de 6 en cas d'égalité ;
-  - *sabʿa l-ḥayya* : possession du 7♦ ;
-  - *chkobba* : un point par table vidée.
-- Premier à 21 points. Si les deux atteignent 21 dans la même manche, le plus
-  haut total gagne ; à égalité, une manche supplémentaire.
+**Le jeu.** 40 cartes : A=1, 2 à 7, D=8, V=9, R=10. Le 7♦ est la
+*sabʿa l-ḥayya*. Quatre cartes sur la table, trois par joueur, six
+distributions par manche. Une table initiale avec trois cartes de même valeur
+est redistribuée.
+
+**Prise par valeur égale prioritaire.** Si la carte jouée a la même valeur
+qu'une carte de la table, elle doit être prise ; les additions sont alors
+interdites pour ce coup. S'il y a plusieurs copies, le joueur choisit.
+
+**Additions minimales.** Sans carte de même valeur, il faut prendre une somme
+égale à la carte jouée. Si plusieurs sommes existent, seules celles qui
+utilisent le moins de cartes sont autorisées. Exemple : avec un 8, `6 + 2`
+est prioritaire sur `4 + 3 + 1`. À taille égale, le joueur choisit.
+
+**Chkobba.** Vider entièrement la table par une prise rapporte 1 point.
+Aucune chkobba sur le dernier pli de la manche ; le dernier tour est annoncé
+dans l'interface. Une prise qui vide la table à l'avant-dernier coup compte.
+
+**Fin de manche.** Les cartes restant sur la table vont à l'auteur du dernier
+pli, sans chkobba.
+
+**Points de manche :**
+
+- *kārṭa* : le plus de cartes ; égalité → personne ;
+- *dīnārī* : le plus de carreaux ; égalité → personne ;
+- *barmīla* : le plus de 7, départagé au nombre de 6 en cas d'égalité ;
+- *sabʿa l-ḥayya* : possession du 7♦ ;
+- *chkobba* : un point par table vidée.
+
+Premier à 21 points. Si les deux atteignent 21 dans la même manche, le plus
+haut total gagne ; à égalité, une manche supplémentaire.
 
 Simplification : le rituel de coupe est remplacé par une distribution
 aléatoire équivalente. Le premier joueur et le donneur alternent à chaque
 manche ; vous commencez la première.
 
-## Interface
+## L'interface
 
 - Main de l'IA face cachée en haut, table au centre, votre main en bas.
 - Clic sur une carte pour jouer. Si plusieurs prises minimales sont possibles,
@@ -66,7 +99,7 @@ manche ; vous commencez la première.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v
 ```
 
 Les tests de la fenêtre nécessitent un affichage. Sans écran :
@@ -85,7 +118,7 @@ chkobba/
 │   ├── gui.py       # interface Tkinter
 │   └── __main__.py  # python3 -m chkobba
 ├── tests/
-└── docs/superpowers/  # spec et plan
+└── docs/superpowers/  # spec et plans
 ```
 
 ## Limites volontaires
