@@ -22,11 +22,12 @@ trois cartes par joueur ; les points de manche sont comptés à la fin.
 - **Cartes** : 40 cartes, quatre enseignes (♠ ♥ ♦ ♣), valeurs A=1, 2…7, D=8,
   V=9, R=10. Le 7♦ est la *sabʿa l-ḥayya*.
 - **Distribution** : quatre cartes sur la table, trois par joueur. Six
-  distributions par manche (36 cartes jouées). Si la table initiale contient
-  trois cartes de même valeur, on redistribue.
+  distributions par manche (36 cartes jouées). La manche commence par une coupe
+  (voir la spec dédiée) ; si la table initiale contient trois cartes de même
+  valeur, le même joueur recoupe.
 - **Rôles** : le donneur et le premier joueur (le tireur) alternent à chaque
-  manche ; le tireur joue en premier. L'humain commence la première manche.
-  Le rituel de coupe est remplacé par une distribution aléatoire équivalente.
+  manche ; le tireur coupe et joue en premier. L'humain commence la première
+  manche.
 - **Prise** :
   - une carte de même valeur sur la table a priorité absolue sur toute
     addition ; si plusieurs copies existent, le joueur choisit laquelle ;
@@ -89,7 +90,6 @@ Fenêtre Tkinter en français :
 - IA parfaite ou recherche exhaustive ; l'IA difficile reste une heuristique
   par simulation.
 - Sauvegarde des parties, animations, sons.
-- Rituel de coupe et choix de la carte tirée.
 
 ## Vérification
 

@@ -28,8 +28,12 @@ class AITests(unittest.TestCase):
         self.assertFalse(ai.keep_cut(Card(2, "♠")))
 
     def test_all_levels_choose_a_cut(self):
-        for ai in (ChkobbaAI(), EasyAI(), HardAI()):
-            self.assertIsInstance(ai.keep_cut(Card(2, "♠")), bool)
+        for ai in (ChkobbaAI(), HardAI()):
+            self.assertTrue(ai.keep_cut(Card(7, "♦")))
+            self.assertFalse(ai.keep_cut(Card(2, "♠")))
+        easy = EasyAI(seed=0)
+        decisions = {easy.keep_cut(Card(2, "♠")) for _ in range(20)}
+        self.assertEqual(decisions, {True, False})
 
     def test_ai_prefers_seven_of_diamonds_among_equal_sums(self):
         game = Game(seed=1)
