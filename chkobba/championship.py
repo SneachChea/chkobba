@@ -1,10 +1,14 @@
 """Championnat reproductible des IA de Chkobba."""
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 from .ai import make_ai
 from .engine import Game
+
+START_RATING = 1500.0
+PRIOR_SIGMA = 400.0
 
 
 def play_game(level0: str, level1: str, seed: int) -> dict:
@@ -40,3 +44,40 @@ def schedule(
             games.append((a, b, game_seed))
             games.append((b, a, game_seed))
     return games
+
+
+def fit_elo(
+    levels: Sequence[str],
+    results: Sequence[tuple[str, str, str]],
+    center: float = START_RATING,
+    prior_sigma: float = PRIOR_SIGMA,
+) -> dict[str, float]:
+    """Cotes Elo par maximum a posteriori, indépendantes de l'ordre des parties."""
+    ratings = dict.fromkeys(levels, center)
+    ln10 = math.log(10)
+    scale = 400.0
+
+    def gradient_and_curvature(level: str) -> tuple[float, float]:
+        gradient = 0.0
+        curvature = 0.0
+        for seat0, seat1, winner in results:
+            if level not in (seat0, seat1):
+                continue
+            p = 1.0 / (1.0 + 10 ** ((ratings[seat1] - ratings[seat0]) / scale))
+            sign = 1.0 if level == seat0 else -1.0
+            gradient += sign * ln10 / scale * ((1.0 if winner == seat0 else 0.0) - p)
+            curvature -= (ln10 / scale) ** 2 * p * (1.0 - p)
+        gradient -= (ratings[level] - center) / prior_sigma**2
+        curvature -= 1.0 / prior_sigma**2
+        return gradient, curvature
+
+    for _ in range(500):
+        largest = 0.0
+        for level in levels:
+            gradient, curvature = gradient_and_curvature(level)
+            step = gradient / -curvature
+            ratings[level] += step
+            largest = max(largest, abs(step))
+        if largest < 1e-9:
+            break
+    return ratings

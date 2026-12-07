@@ -1,6 +1,7 @@
+import random
 import unittest
 
-from chkobba.championship import play_game, schedule
+from chkobba.championship import fit_elo, play_game, schedule
 from chkobba.engine import TARGET_SCORE
 
 
@@ -28,6 +29,47 @@ class ScheduleTests(unittest.TestCase):
         pairs = {frozenset(game[:2]) for game in games}
         self.assertEqual(len(games), 6)
         self.assertEqual(len(pairs), 3)
+
+
+class EloTests(unittest.TestCase):
+    def test_equal_results_leave_everyone_at_1500(self):
+        results = [("a", "b", "a")] * 5 + [("a", "b", "b")] * 5
+        ratings = fit_elo(("a", "b"), results)
+        self.assertAlmostEqual(ratings["a"], 1500, places=6)
+        self.assertAlmostEqual(ratings["b"], 1500, places=6)
+
+    def test_ratings_do_not_depend_on_game_order(self):
+        levels = ("facile", "moyen", "difficile")
+        results = [
+            ("facile", "moyen", "moyen"),
+            ("moyen", "facile", "facile"),
+            ("moyen", "difficile", "difficile"),
+            ("difficile", "facile", "facile"),
+            ("facile", "difficile", "difficile"),
+        ]
+        expected = fit_elo(levels, results)
+        shuffled = list(results)
+        random.Random(0).shuffle(shuffled)
+        actual = fit_elo(levels, shuffled)
+        for level in levels:
+            self.assertAlmostEqual(expected[level], actual[level], places=6)
+
+    def test_undefeated_player_gets_a_finite_rating(self):
+        ratings = fit_elo(("a", "b"), [("a", "b", "a")] * 40)
+        self.assertGreater(ratings["a"], 1500)
+        self.assertLess(ratings["a"], 3000)
+        self.assertLess(ratings["b"], 1500)
+        self.assertGreater(ratings["b"], 0)
+
+    def test_ratings_are_centered_near_1500(self):
+        levels = ("facile", "moyen", "difficile")
+        results = [
+            ("facile", "moyen", "moyen"),
+            ("moyen", "difficile", "difficile"),
+            ("facile", "difficile", "difficile"),
+        ]
+        ratings = fit_elo(levels, results)
+        self.assertAlmostEqual(sum(ratings.values()) / len(levels), 1500, places=3)
 
 
 if __name__ == "__main__":
