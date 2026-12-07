@@ -39,7 +39,9 @@ class ScheduleTests(unittest.TestCase):
     def test_schedule_plays_each_seed_from_both_seats(self):
         games = schedule(("facile", "moyen"), rounds=2, seed=10)
         self.assertEqual(len(games), 4)
-        self.assertEqual([game[2] for game in games], [10, 10, 11, 11])
+        self.assertEqual(games[0][2], games[1][2])
+        self.assertEqual(games[2][2], games[3][2])
+        self.assertNotEqual(games[1][2], games[2][2])
         self.assertEqual(games[0][:2], ("facile", "moyen"))
         self.assertEqual(games[1][:2], ("moyen", "facile"))
 
@@ -48,6 +50,11 @@ class ScheduleTests(unittest.TestCase):
         pairs = {frozenset(game[:2]) for game in games}
         self.assertEqual(len(games), 6)
         self.assertEqual(len(pairs), 3)
+
+    def test_distinct_championship_seeds_do_not_share_games(self):
+        first = {game[2] for game in schedule(("facile", "moyen"), rounds=3, seed=0)}
+        second = {game[2] for game in schedule(("facile", "moyen"), rounds=3, seed=1)}
+        self.assertFalse(first & second)
 
 
 class EloTests(unittest.TestCase):

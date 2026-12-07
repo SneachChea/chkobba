@@ -49,9 +49,10 @@ def schedule(
     """Calendrier : chaque paire joue chaque graine dans les deux places."""
     games: list[tuple[str, str, int]] = []
     pairs = [(a, b) for index, a in enumerate(levels) for b in levels[index + 1 :]]
+    block = len(pairs) * rounds
     for pair_index, (a, b) in enumerate(pairs):
         for index in range(rounds):
-            game_seed = seed + pair_index * rounds + index
+            game_seed = seed * block + pair_index * rounds + index
             games.append((a, b, game_seed))
             games.append((b, a, game_seed))
     return games
