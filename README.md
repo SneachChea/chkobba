@@ -69,6 +69,21 @@ Le niveau se choisit dans l'en-tête ; **Moyen** est le niveau par défaut.
 
 Les trois niveaux choisissent aussi de garder ou poser la carte de coupe.
 
+## Benchmark des IA
+
+Un championnat reproductible fait s’affronter les trois niveaux sur des parties
+complètes et publie un classement Elo (moyenne 1500, prior gaussien de 400
+points pour garder des cotes finies). Par défaut : 10 allers-retours par duel,
+soit 60 parties, graine 0.
+
+```bash
+uv run chkobba-bench                  # rapport et durée
+uv run chkobba-bench --rounds 30      # plus de parties
+uv run chkobba-bench --json resultats.json
+```
+
+Sans uv : `python3 -m chkobba.championship --seed 0`.
+
 ## Les règles
 
 Référence : [Chkobba sur Wikipédia](https://fr.wikipedia.org/wiki/Chkobba).
@@ -147,10 +162,11 @@ xvfb-run -a python3 -m unittest discover -s tests -v
 ```text
 chkobba/
 ├── chkobba/
-│   ├── engine.py    # cartes, prises, manches, décompte
-│   ├── ai.py        # IA à trois niveaux
-│   ├── gui.py       # interface Tkinter
-│   └── __main__.py  # python3 -m chkobba
+│   ├── engine.py        # cartes, prises, manches, décompte
+│   ├── ai.py            # IA à trois niveaux
+│   ├── championship.py  # benchmark Elo des IA
+│   ├── gui.py           # interface Tkinter
+│   └── __main__.py      # python3 -m chkobba
 ├── tests/
 └── docs/superpowers/  # spec et plans
 ```

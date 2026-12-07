@@ -1,7 +1,14 @@
+import json
 import random
 import unittest
 
-from chkobba.championship import fit_elo, play_game, schedule
+from chkobba.championship import (
+    fit_elo,
+    format_report,
+    play_game,
+    run_championship,
+    schedule,
+)
 from chkobba.engine import TARGET_SCORE
 
 
@@ -70,6 +77,28 @@ class EloTests(unittest.TestCase):
         ]
         ratings = fit_elo(levels, results)
         self.assertAlmostEqual(sum(ratings.values()) / len(levels), 1500, places=3)
+
+
+class ChampionshipTests(unittest.TestCase):
+    def test_championship_is_reproducible(self):
+        first = run_championship(rounds=2, seed=7, levels=("facile", "moyen"))
+        second = run_championship(rounds=2, seed=7, levels=("facile", "moyen"))
+        self.assertEqual(first, second)
+        self.assertEqual(len(first["games"]), 4)
+        self.assertEqual(first["protocol"]["rounds"], 2)
+        self.assertEqual(set(first["ratings"]), {"facile", "moyen"})
+        json.dumps(first)
+
+    def test_negative_rounds_are_rejected(self):
+        with self.assertRaises(ValueError):
+            run_championship(rounds=0, levels=("facile", "moyen"))
+
+    def test_report_lists_levels_and_duels(self):
+        report = run_championship(rounds=1, seed=1, levels=("facile", "moyen"))
+        text = format_report(report)
+        self.assertIn("Facile", text)
+        self.assertIn("Moyen", text)
+        self.assertIn("Duels", text)
 
 
 if __name__ == "__main__":

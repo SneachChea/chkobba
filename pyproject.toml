@@ -8,6 +8,7 @@ dependencies = []
 
 [project.scripts]
 chkobba = "chkobba.gui:main"
+chkobba-bench = "chkobba.championship:main"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14"]

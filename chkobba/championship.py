@@ -1,14 +1,21 @@
 """Championnat reproductible des IA de Chkobba."""
 from __future__ import annotations
 
+import argparse
+import json
 import math
+import time
 from collections.abc import Sequence
+from pathlib import Path
 
-from .ai import make_ai
+from .ai import LEVELS, make_ai
 from .engine import Game
 
 START_RATING = 1500.0
 PRIOR_SIGMA = 400.0
+DEFAULT_ROUNDS = 10
+DEFAULT_SEED = 0
+DEFAULT_LEVELS = tuple(LEVELS)
 
 
 def play_game(level0: str, level1: str, seed: int) -> dict:
@@ -81,3 +88,111 @@ def fit_elo(
         if largest < 1e-9:
             break
     return ratings
+
+
+def run_championship(
+    rounds: int = DEFAULT_ROUNDS,
+    seed: int = DEFAULT_SEED,
+    levels: Sequence[str] | None = None,
+) -> dict:
+    """Joue le calendrier complet et retourne protocole, parties et cotes."""
+    if rounds < 1:
+        raise ValueError("le nombre d'allers-retours doit être au moins 1")
+    levels = tuple(levels or DEFAULT_LEVELS)
+    games = [
+        play_game(level0, level1, game_seed)
+        for level0, level1, game_seed in schedule(levels, rounds, seed)
+    ]
+    results = [
+        (game["levels"][0], game["levels"][1], game["winner"]) for game in games
+    ]
+    return {
+        "protocol": {
+            "levels": list(levels),
+            "rounds": rounds,
+            "seed": seed,
+            "elo": {"center": START_RATING, "prior_sigma": PRIOR_SIGMA},
+        },
+        "games": games,
+        "ratings": fit_elo(levels, results),
+    }
+
+
+def format_report(report: dict) -> str:
+    """Rapport lisible : classement Elo et bilan de chaque duel."""
+    games = report["games"]
+    levels = report["protocol"]["levels"]
+    ratings = report["ratings"]
+    wins = dict.fromkeys(levels, 0)
+    losses = dict.fromkeys(levels, 0)
+    for game in games:
+        winner = game["winner"]
+        loser = game["levels"][1] if winner == game["levels"][0] else game["levels"][0]
+        wins[winner] += 1
+        losses[loser] += 1
+
+    lines = [
+        f"Championnat Chkobba — {len(levels)} niveaux, "
+        f"graine {report['protocol']['seed']}, "
+        f"{report['protocol']['rounds']} allers-retours par duel "
+        f"({len(games)} parties)",
+        "",
+        "Classement Elo (moyenne 1500)",
+    ]
+    ranking = sorted(levels, key=lambda level: ratings[level], reverse=True)
+    for position, level in enumerate(ranking, 1):
+        lines.append(
+            f"{position}. {level.capitalize():<10} {ratings[level]:5.0f}  "
+            f"({wins[level]} V, {losses[level]} D)"
+        )
+
+    lines.extend(("", "Duels"))
+    for index, first in enumerate(levels):
+        for second in levels[index + 1 :]:
+            pair = [game for game in games if set(game["levels"]) == {first, second}]
+            first_wins = sum(1 for game in pair if game["winner"] == first)
+            lines.append(
+                f"{first.capitalize()} — {second.capitalize()} : "
+                f"{first_wins}–{len(pair) - first_wins}"
+            )
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Commande `chkobba-bench` : championnat, rapport et export JSON."""
+    parser = argparse.ArgumentParser(
+        description="Championnat reproductible des IA de Chkobba."
+    )
+    parser.add_argument(
+        "--rounds",
+        type=int,
+        default=DEFAULT_ROUNDS,
+        help=f"allers-retours par duel (défaut : {DEFAULT_ROUNDS})",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_SEED,
+        help=f"graine du championnat (défaut : {DEFAULT_SEED})",
+    )
+    parser.add_argument(
+        "--json",
+        type=Path,
+        help="écrit le protocole et les résultats dans ce fichier JSON",
+    )
+    args = parser.parse_args(argv)
+
+    started = time.perf_counter()
+    report = run_championship(args.rounds, args.seed)
+    elapsed = time.perf_counter() - started
+    print(format_report(report))
+    print(f"\nDurée : {elapsed:.1f} s")
+    if args.json:
+        args.json.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+
+if __name__ == "__main__":
+    main()
