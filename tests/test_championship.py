@@ -1,7 +1,9 @@
 import json
 import random
 import unittest
+from unittest import mock
 
+from chkobba import championship
 from chkobba.championship import (
     fit_elo,
     format_report,
@@ -21,6 +23,16 @@ class PlayGameTests(unittest.TestCase):
         self.assertIn(first["winner"], ("facile", "moyen"))
         self.assertEqual(first["levels"], ["facile", "moyen"])
         self.assertEqual(first["seed"], 3)
+
+    def test_deal_and_seat_streams_use_distinct_seeds(self):
+        with (
+            mock.patch.object(championship, "Game", wraps=championship.Game) as game,
+            mock.patch.object(championship, "make_ai", wraps=championship.make_ai) as ai,
+        ):
+            play_game("facile", "moyen", seed=0)
+        game_seed = game.call_args.args[0]
+        seat_seeds = [call.kwargs["seed"] for call in ai.call_args_list]
+        self.assertEqual(len({game_seed, *seat_seeds}), 3)
 
 
 class ScheduleTests(unittest.TestCase):
@@ -77,6 +89,22 @@ class EloTests(unittest.TestCase):
         ]
         ratings = fit_elo(levels, results)
         self.assertAlmostEqual(sum(ratings.values()) / len(levels), 1500, places=3)
+
+    def test_large_championship_ratings_converge_and_center(self):
+        levels = ("a", "b", "c")
+        results = (
+            [("a", "b", "a")] * 108
+            + [("a", "b", "b")] * 12
+            + [("a", "c", "a")] * 60
+            + [("a", "c", "c")] * 60
+            + [("b", "c", "b")] * 108
+            + [("b", "c", "c")] * 12
+        )
+        ratings = fit_elo(levels, results)
+        self.assertAlmostEqual(sum(ratings.values()) / len(levels), 1500, places=2)
+        self.assertAlmostEqual(ratings["b"], 1500, places=2)
+        self.assertAlmostEqual(ratings["a"], 1599.79, places=2)
+        self.assertAlmostEqual(ratings["c"], 1400.21, places=2)
 
 
 class ChampionshipTests(unittest.TestCase):

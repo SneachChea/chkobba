@@ -21,7 +21,11 @@ DEFAULT_LEVELS = tuple(LEVELS)
 def play_game(level0: str, level1: str, seed: int) -> dict:
     """Joue une partie complète et retourne son résultat."""
     game = Game(seed)
-    ais = [make_ai(level0, seed=seed * 2), make_ai(level1, seed=seed * 2 + 1)]
+    # Trois flux distincts : le mélange, puis chaque siège.
+    ais = [
+        make_ai(level0, seed=seed + 1_000_003),
+        make_ai(level1, seed=seed + 2_000_006),
+    ]
     while game.phase != "game_over":
         if game.phase == "round_over":
             game.new_round()
@@ -53,6 +57,28 @@ def schedule(
     return games
 
 
+def _solve(matrix: Sequence[Sequence[float]], vector: Sequence[float]) -> list[float]:
+    """Résout un petit système linéaire par élimination de Gauss."""
+    size = len(vector)
+    rows = [list(row) + [vector[index]] for index, row in enumerate(matrix)]
+    for column in range(size):
+        pivot = max(range(column, size), key=lambda row: abs(rows[row][column]))
+        rows[column], rows[pivot] = rows[pivot], rows[column]
+        value = rows[column][column]
+        for row in range(column + 1, size):
+            factor = rows[row][column] / value
+            if factor:
+                for index in range(column, size + 1):
+                    rows[row][index] -= factor * rows[column][index]
+    solution = [0.0] * size
+    for row in range(size - 1, -1, -1):
+        solution[row] = (
+            rows[row][size]
+            - sum(rows[row][col] * solution[col] for col in range(row + 1, size))
+        ) / rows[row][row]
+    return solution
+
+
 def fit_elo(
     levels: Sequence[str],
     results: Sequence[tuple[str, str, str]],
@@ -60,34 +86,40 @@ def fit_elo(
     prior_sigma: float = PRIOR_SIGMA,
 ) -> dict[str, float]:
     """Cotes Elo par maximum a posteriori, indépendantes de l'ordre des parties."""
-    ratings = dict.fromkeys(levels, center)
-    ln10 = math.log(10)
+    levels = tuple(levels)
+    if not levels:
+        return {}
+    index = {level: position for position, level in enumerate(levels)}
+    size = len(levels)
     scale = 400.0
+    coefficient = math.log(10) / scale
+    values = [center] * size
 
-    def gradient_and_curvature(level: str) -> tuple[float, float]:
-        gradient = 0.0
-        curvature = 0.0
+    for _ in range(100):
+        gradient = [-(value - center) / prior_sigma**2 for value in values]
+        hessian = [[0.0] * size for _ in range(size)]
+        for position in range(size):
+            hessian[position][position] = -1.0 / prior_sigma**2
         for seat0, seat1, winner in results:
-            if level not in (seat0, seat1):
-                continue
-            p = 1.0 / (1.0 + 10 ** ((ratings[seat1] - ratings[seat0]) / scale))
-            sign = 1.0 if level == seat0 else -1.0
-            gradient += sign * ln10 / scale * ((1.0 if winner == seat0 else 0.0) - p)
-            curvature -= (ln10 / scale) ** 2 * p * (1.0 - p)
-        gradient -= (ratings[level] - center) / prior_sigma**2
-        curvature -= 1.0 / prior_sigma**2
-        return gradient, curvature
+            first, second = index[seat0], index[seat1]
+            p = 1.0 / (1.0 + 10 ** ((values[second] - values[first]) / scale))
+            outcome = (1.0 if winner == seat0 else 0.0) - p
+            gradient[first] += coefficient * outcome
+            gradient[second] -= coefficient * outcome
+            weight = coefficient**2 * p * (1.0 - p)
+            hessian[first][first] -= weight
+            hessian[second][second] -= weight
+            hessian[first][second] += weight
+            hessian[second][first] += weight
 
-    for _ in range(500):
-        largest = 0.0
-        for level in levels:
-            gradient, curvature = gradient_and_curvature(level)
-            step = gradient / -curvature
-            ratings[level] += step
-            largest = max(largest, abs(step))
-        if largest < 1e-9:
+        step = _solve(hessian, [-value for value in gradient])
+        values = [value + delta for value, delta in zip(values, step)]
+        if max(abs(delta) for delta in step) < 1e-6:
             break
-    return ratings
+    else:
+        raise RuntimeError("l'ajustement Elo n'a pas convergé")
+
+    return {level: values[index[level]] for level in levels}
 
 
 def run_championship(
