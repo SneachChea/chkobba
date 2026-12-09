@@ -1,8 +1,9 @@
 # Chkobba
 
 Le **chkobba**, jeu de cartes tunisien par excellence, se joue ici contre une
-IA de niveau moyen, dans une fenêtre Tkinter. Aucune dépendance à installer :
-un Python récent suffit, tout le reste est déjà dans le repo.
+IA à trois niveaux (facile, moyen, difficile), dans une fenêtre Tkinter. Aucune
+dépendance à installer : un Python récent suffit, tout le reste est déjà dans
+le repo.
 
 ## Démarrer en deux commandes
 
@@ -55,6 +56,34 @@ Puis, depuis ce dossier :
 python3 -m chkobba
 ```
 
+## Niveaux de l'IA
+
+Le niveau se choisit dans l'en-tête ; **Moyen** est le niveau par défaut.
+
+- **Facile** : prend souvent les cartes, mais choisit sans tenir compte de leur
+  valeur et commet des gaffes.
+- **Moyen** : note chaque coup avec la valeur des cartes visibles (7♦, 7,
+  carreaux, 6) et les chkobbas.
+- **Difficile** : échantillonne les cartes non vues et simule la fin de la
+  manche avec l'IA moyenne pour choisir le coup le plus rentable.
+
+Les trois niveaux choisissent aussi de garder ou poser la carte de coupe.
+
+## Benchmark des IA
+
+Un championnat reproductible fait s’affronter les trois niveaux sur des parties
+complètes et publie un classement Elo (moyenne 1500, prior gaussien de 400
+points pour garder des cotes finies). Par défaut : 10 allers-retours par duel,
+soit 60 parties, graine 0.
+
+```bash
+uv run chkobba-bench                  # rapport et durée
+uv run chkobba-bench --rounds 30      # plus de parties
+uv run chkobba-bench --json resultats.json
+```
+
+Sans uv : `python3 -m chkobba.championship --seed 0`.
+
 ## Les règles
 
 Référence : [Chkobba sur Wikipédia](https://fr.wikipedia.org/wiki/Chkobba).
@@ -102,6 +131,7 @@ haut total gagne ; à égalité, une manche supplémentaire.
 - Quand c'est à vous de couper, choisissez « Garder » ou « Poser sur la
   table ». Quand l'IA coupe, sa carte reste cachée tant qu'elle ne la pose pas.
 - Main de l'IA face cachée en haut, table au centre, votre main en bas.
+- Sélecteur de niveau dans l'en-tête (Facile, Moyen, Difficile), Moyen par défaut.
 - La pioche et les plis reprennent le dos de carte de la main de l'IA. Les
   cartes qui ont fait chkobba restent visibles en travers du pli de leur joueur.
 - Quand l'IA joue, sa carte glisse face visible jusqu'à la table. Les cartes
@@ -132,15 +162,16 @@ xvfb-run -a python3 -m unittest discover -s tests -v
 ```text
 chkobba/
 ├── chkobba/
-│   ├── engine.py    # cartes, prises, manches, décompte
-│   ├── ai.py        # IA heuristique
-│   ├── gui.py       # interface Tkinter
-│   └── __main__.py  # python3 -m chkobba
+│   ├── engine.py        # cartes, prises, manches, décompte
+│   ├── ai.py            # IA à trois niveaux
+│   ├── championship.py  # benchmark Elo des IA
+│   ├── gui.py           # interface Tkinter
+│   └── __main__.py      # python3 -m chkobba
 ├── tests/
 └── docs/superpowers/  # spec et plans
 ```
 
 ## Limites volontaires
 
-Pas de partie à 3 ou 4 joueurs, pas de jeu en ligne, pas de sauvegarde, pas
-d'IA forte ni de comptage des cartes. L'objectif de 21 points est fixe.
+Pas de partie à 3 ou 4 joueurs, pas de jeu en ligne, pas de sauvegarde.
+L'objectif de 21 points est fixe.

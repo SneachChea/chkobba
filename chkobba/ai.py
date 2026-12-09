@@ -1,17 +1,49 @@
-"""IA heuristique de niveau moyen : elle ne voit que sa main et la table."""
+"""IA de Chkobba à trois niveaux, sans accès aux cartes cachées."""
 from __future__ import annotations
 
 import random
 
-from .engine import Card, Game
+from .engine import RANKS, SUITS, Card, Game
+
+ALL_CARDS = tuple(Card(rank, suit) for suit in SUITS for rank in RANKS)
+
+
+def _card_value(card: Card) -> float:
+    """Valeur stratégique d'une carte : la donner à l'adversaire coûte cher."""
+    value = 0.4
+    if card.is_seven_of_diamonds:
+        value += 30
+    elif card.rank == 7:
+        value += 8
+    if card.suit == "♦":
+        value += 2
+    if card.rank == 6:
+        value += 2
+    return value
+
+
+def _legal_moves(
+    game: Game, player: int
+) -> list[tuple[Card, tuple[Card, ...]]]:
+    """Tous les coups légaux : chaque prise possible ou une défausse."""
+    moves: list[tuple[Card, tuple[Card, ...]]] = []
+    for card in game.hands[player]:
+        captures = game.legal_captures(card)
+        if captures:
+            moves.extend((card, capture) for capture in captures)
+        else:
+            moves.append((card, ()))
+    return moves
 
 
 class ChkobbaAI:
+    """Niveau moyen : note chaque coup avec la valeur des cartes visibles."""
+
     def __init__(self, seed: int | None = None):
         self.rng = random.Random(seed)
 
     def keep_cut(self, card: Card) -> bool:
-        return self._keep_value(card) >= 2
+        return _card_value(card) >= 2
 
     def choose(
         self, game: Game, player: int = 1
@@ -19,16 +51,14 @@ class ChkobbaAI:
         if not game.hands[player]:
             raise ValueError("main vide")
         moves: list[tuple[float, tuple[Card, tuple[Card, ...]]]] = []
-        for card in game.hands[player]:
-            options = game.legal_captures(card)
-            if options:
-                for capture in options:
-                    moves.append(
-                        (
-                            self._capture_score(game, player, card, capture),
-                            (card, capture),
-                        )
+        for card, capture in _legal_moves(game, player):
+            if capture:
+                moves.append(
+                    (
+                        self._capture_score(game, player, card, capture),
+                        (card, capture),
                     )
+                )
             else:
                 moves.append((self._discard_score(game, card), (card, ())))
         best = max(score for score, _ in moves)
@@ -42,19 +72,6 @@ class ChkobbaAI:
             and len(game.hands[1 - player]) == 0
         )
 
-    def _keep_value(self, card: Card) -> float:
-        """Valeur stratégique d'une carte : la donner à l'adversaire coûte cher."""
-        value = 0.4
-        if card.is_seven_of_diamonds:
-            value += 30
-        elif card.rank == 7:
-            value += 8
-        if card.suit == "♦":
-            value += 2
-        if card.rank == 6:
-            value += 2
-        return value
-
     def _capture_score(
         self,
         game: Game,
@@ -64,8 +81,8 @@ class ChkobbaAI:
     ) -> float:
         remaining = [other for other in game.table if other not in capture]
         final = self._is_final_play(game, player)
-        score = 2.0 + self._keep_value(card)
-        score += sum(self._keep_value(taken) for taken in capture)
+        score = 2.0 + _card_value(card)
+        score += sum(_card_value(taken) for taken in capture)
         if not remaining and not final:
             score += 8.0
         if final:
@@ -73,4 +90,142 @@ class ChkobbaAI:
         return score + self.rng.random() * 0.05
 
     def _discard_score(self, game: Game, card: Card) -> float:
-        return -self._keep_value(card) + self.rng.random() * 0.05
+        return -_card_value(card) + self.rng.random() * 0.05
+
+
+class EasyAI:
+    """Niveau facile : prend souvent, mais ignore la valeur des cartes."""
+
+    def __init__(self, seed: int | None = None):
+        self.rng = random.Random(seed)
+
+    def keep_cut(self, card: Card) -> bool:
+        return self.rng.random() < 0.5
+
+    def choose(
+        self, game: Game, player: int = 1
+    ) -> tuple[Card, tuple[Card, ...]]:
+        if not game.hands[player]:
+            raise ValueError("main vide")
+        moves = _legal_moves(game, player)
+        captures = [move for move in moves if move[1]]
+        if captures and self.rng.random() < 0.5:
+            most = max(len(capture) for _, capture in captures)
+            return self.rng.choice(
+                [move for move in captures if len(move[1]) == most]
+            )
+        return self.rng.choice(moves)
+
+
+def _simulation_game(
+    game: Game,
+    player: int,
+    opponent_hand: list[Card],
+    deck: list[Card],
+) -> Game:
+    """État de simulation construit uniquement à partir d'informations publiques."""
+    sim = Game(seed=0)
+    sim.scores = list(game.scores)
+    sim.round_number = game.round_number
+    sim.dealer = game.dealer
+    sim.starter = game.starter
+    sim.turn = game.turn
+    sim.phase = game.phase
+    sim.round_result = None
+    sim.cut_card = None
+    sim.table = list(game.table)
+    sim.hands = [[], []]
+    sim.hands[player] = list(game.hands[player])
+    sim.hands[1 - player] = list(opponent_hand)
+    sim.captured = [list(game.captured[0]), list(game.captured[1])]
+    sim.chkobbas = list(game.chkobbas)
+    sim.chkobba_cards = [
+        list(game.chkobba_cards[0]),
+        list(game.chkobba_cards[1]),
+    ]
+    sim.last_capture = game.last_capture
+    sim.last_play = game.last_play
+    sim.deal_index = game.deal_index
+    sim.deck = list(deck)
+    return sim
+
+
+class HardAI:
+    """Niveau difficile : simule la manche à partir des cartes non vues."""
+
+    SIMULATIONS = 16
+
+    def __init__(self, seed: int | None = None):
+        self.rng = random.Random(seed)
+
+    def keep_cut(self, card: Card) -> bool:
+        return _card_value(card) >= 2
+
+    def choose(
+        self, game: Game, player: int = 1
+    ) -> tuple[Card, tuple[Card, ...]]:
+        if not game.hands[player]:
+            raise ValueError("main vide")
+        moves = _legal_moves(game, player)
+        if len(moves) == 1:
+            return moves[0]
+
+        opponent = 1 - player
+        opponent_count = len(game.hands[opponent])
+        deck_count = len(game.deck)
+        unseen = self._unseen_cards(game, player)
+        if len(unseen) != opponent_count + deck_count:
+            return ChkobbaAI(self.rng.randrange(2**32)).choose(game, player)
+
+        samples = []
+        for _ in range(self.SIMULATIONS):
+            hidden = list(unseen)
+            self.rng.shuffle(hidden)
+            samples.append(
+                (
+                    hidden[:opponent_count],
+                    hidden[opponent_count:],
+                    self.rng.randrange(2**32),
+                )
+            )
+
+        totals = []
+        for card, capture in moves:
+            total = 0
+            for opponent_hand, deck, policy_seed in samples:
+                sim = _simulation_game(game, player, opponent_hand, deck)
+                sim.play(player, card, capture)
+                policy = ChkobbaAI(seed=policy_seed)
+                while sim.phase == "playing":
+                    turn = sim.turn
+                    next_card, next_capture = policy.choose(sim, turn)
+                    sim.play(turn, next_card, next_capture)
+                total += (
+                    sim.round_result.points[player]
+                    - sim.round_result.points[opponent]
+                )
+            totals.append(total)
+
+        best = max(totals)
+        top = [move for move, score in zip(moves, totals) if score == best]
+        return self.rng.choice(top)
+
+    @staticmethod
+    def _unseen_cards(game: Game, player: int) -> list[Card]:
+        visible = set(game.hands[player])
+        visible.update(game.table)
+        visible.update(game.captured[0])
+        visible.update(game.captured[1])
+        return [card for card in ALL_CARDS if card not in visible]
+
+
+LEVELS = {"facile": EasyAI, "moyen": ChkobbaAI, "difficile": HardAI}
+
+
+def make_ai(
+    level: str = "moyen", seed: int | None = None
+) -> ChkobbaAI | EasyAI | HardAI:
+    try:
+        return LEVELS[level.lower()](seed=seed)
+    except KeyError:
+        raise ValueError(f"niveau inconnu : {level}") from None

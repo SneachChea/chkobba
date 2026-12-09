@@ -4,8 +4,9 @@ from __future__ import annotations
 import tkinter as tk
 from math import cos, radians, sin
 from pathlib import Path
+from tkinter import ttk
 
-from .ai import ChkobbaAI
+from .ai import LEVELS, make_ai
 from .engine import DEALS_PER_ROUND, RANK_LABELS, TARGET_SCORE, Card, Game, Play
 
 FELT = "#154b3c"
@@ -157,7 +158,8 @@ class ChkobbaGUI(tk.Tk):
         self.stack_back = self.card_back.subsample(2)
 
         self.game = Game()
-        self.ai = ChkobbaAI()
+        self.level = "moyen"
+        self.ai = make_ai(self.level)
         self._dialog: tk.Toplevel | None = None
         self._flash_job: str | None = None
         self._ai_job: str | None = None
@@ -208,6 +210,24 @@ class ChkobbaGUI(tk.Tk):
             font=(FONT, 11, "bold"),
             cursor="hand2",
         ).pack(side="right", padx=18)
+
+        self.level_var = tk.StringVar(value=self.level.capitalize())
+        self.level_box = ttk.Combobox(
+            header,
+            textvariable=self.level_var,
+            values=tuple(name.capitalize() for name in LEVELS),
+            state="readonly",
+            width=9,
+        )
+        self.level_box.pack(side="right", padx=(0, 4), pady=8)
+        self.level_box.bind("<<ComboboxSelected>>", self._level_changed)
+        tk.Label(
+            header,
+            text="Niveau",
+            font=(FONT, 11),
+            fg=MUTED,
+            bg=DARK,
+        ).pack(side="right", padx=(8, 4))
 
         play = tk.Frame(
             self, bg=FELT, highlightthickness=2, highlightbackground=RAIL, pady=8
@@ -321,6 +341,11 @@ class ChkobbaGUI(tk.Tk):
             padx=18,
             pady=7,
         ).grid(row=2, column=0, columnspan=2, sticky="ew")
+
+    def _level_changed(self, _event=None) -> None:
+        self.level = self.level_var.get().lower()
+        self.ai = make_ai(self.level)
+        self._log(f"Niveau {self.level.capitalize()}.")
 
     def _build_seat(
         self, parent: tk.Frame, row: int, title: str, pile_title: str
@@ -929,7 +954,7 @@ class ChkobbaGUI(tk.Tk):
         self._stop_ai_animation()
         self._generation += 1
         self.game = Game()
-        self.ai = ChkobbaAI()
+        self.ai = make_ai(self.level)
         self._announced_last_deal = False
         self._clear_flash()
         self.last_move_var.set("—")
