@@ -144,6 +144,14 @@ class CardView(tk.Canvas):
 
 
 class ChkobbaGUI(tk.Tk):
+    FLIGHT_FRAMES = 18  # ~290 ms de vol vers la table, une image toutes les 16 ms
+    PILE_FRAMES = 15  # ~240 ms d'envol vers le pli du preneur
+    FRAME_MS = 16
+    READ_MS = 650  # lecture de la prise avant l'envol
+    LAND_MS = 300  # défausse : pause à l'arrivée avant d'appliquer
+    STACK_X = 16  # base du tas de dos dans le canevas du pli (voir _draw_stack)
+    STACK_Y = 7
+
     def __init__(self):
         super().__init__()
         self.title("Chkobba — vous contre l'IA")
@@ -162,8 +170,9 @@ class ChkobbaGUI(tk.Tk):
         self.ai = make_ai(self.level)
         self._dialog: tk.Toplevel | None = None
         self._flash_job: str | None = None
-        self._ai_job: str | None = None
-        self._ai_preview: CardView | None = None
+        self._anim_job: str | None = None
+        self._flight: CardView | None = None
+        self._floats: list[CardView] = []
         self._generation = 0
         self._announced_last_deal = False
 
@@ -276,8 +285,10 @@ class ChkobbaGUI(tk.Tk):
             deck, textvariable=self.deck_var, font=(FONT, 10, "bold"),
             fg=MUTED, bg=FELT,
         ).pack()
-        self.ai_play_slot = tk.Frame(table_holder, width=64, height=82, bg=FELT)
-        self.ai_play_slot.pack(side="right")
+        # Équilibre la mise en page à droite de la table ; aucune carte n'y
+        # atterrit depuis l'animateur unifié.
+        self.table_spacer = tk.Frame(table_holder, width=64, height=82, bg=FELT)
+        self.table_spacer.pack(side="right")
         self.table_frame = tk.Frame(table_holder, bg=FELT)
         self.table_frame.pack(expand=True)
 
@@ -522,7 +533,7 @@ class ChkobbaGUI(tk.Tk):
             count = len(self.game.captured[player])
             markers = self.game.chkobba_cards[player]
             self.pile_vars[player].set(f"Cartes : {count} · Chkobbas : {len(markers)}")
-            self._draw_stack(view, count, 16, 7)
+            self._draw_stack(view, count, self.STACK_X, self.STACK_Y)
             for index, card in enumerate(markers):
                 self._draw_chkobba(view, card, index)
 
@@ -625,6 +636,8 @@ class ChkobbaGUI(tk.Tk):
     def _human_play(self, card: Card) -> None:
         if self.game.phase != "playing" or self.game.turn != 0:
             return
+        if self._flight is not None:
+            return  # un coup est déjà en vol
         options = self.game.legal_captures(card)
         if not options:
             capture: tuple[Card, ...] = ()
@@ -635,7 +648,7 @@ class ChkobbaGUI(tk.Tk):
             if chosen is None:
                 return
             capture = chosen
-        self._apply_play(0, card, capture)
+        self._animate_play(0, card, capture)
 
     def _ask_capture(
         self, card: Card, options: list[tuple[Card, ...]]
@@ -731,7 +744,10 @@ class ChkobbaGUI(tk.Tk):
         return message
 
     def _schedule_ai(self) -> None:
-        self._ai_job = self.after(120, self._ai_turn, self._generation)
+        if self._anim_job is not None:
+            # Annule le _ai_turn en attente : écraser son id le laisserait fuir.
+            self.after_cancel(self._anim_job)
+        self._anim_job = self.after(120, self._ai_turn, self._generation)
 
     def _ai_turn(self, generation: int) -> None:
         if generation != self._generation or self.game.turn != 1:
@@ -741,65 +757,166 @@ class ChkobbaGUI(tk.Tk):
             assert card is not None
             self._resolve_cut(self.ai.keep_cut(card))
             return
-        if self.game.phase != "playing" or self._ai_preview is not None:
+        if self.game.phase != "playing" or self._flight is not None:
             return
         card, capture = self.ai.choose(self.game, 1)
-        source = self.ai_hand_frame.winfo_children()[self.game.hands[1].index(card)]
-        source.delete("all")
-        discard_slot = self._refresh_table(incoming=card) if not capture else None
-        destination = discard_slot or self.ai_play_slot
-        preview = CardView(
-            self, card=card, compact=discard_slot is None or discard_slot.compact
+        self._animate_play(1, card, capture)
+
+    def _center_of(self, widget: tk.Widget) -> tuple[float, float]:
+        return (
+            widget.winfo_rootx() - self.winfo_rootx() + widget.winfo_width() / 2,
+            widget.winfo_rooty() - self.winfo_rooty() + widget.winfo_height() / 2,
         )
-        self._ai_preview = preview
-        self.status_var.set(f"L’IA joue {card}…")
 
-        def center(widget: tk.Widget) -> tuple[float, float]:
-            return (
-                widget.winfo_rootx() - self.winfo_rootx() + widget.winfo_width() / 2,
-                widget.winfo_rooty() - self.winfo_rooty() + widget.winfo_height() / 2,
+    def _animate_play(
+        self, player: int, card: Card, capture: tuple[Card, ...]
+    ) -> None:
+        """Vol de la carte jouée jusqu'à sa prise (ou sa case) avant d'appliquer le coup."""
+        if player == 1:
+            source = self.ai_hand_frame.winfo_children()[self.game.hands[1].index(card)]
+        else:
+            source = next(
+                view for view in self.human_hand_frame.winfo_children()
+                if isinstance(view, CardView) and view.card == card
             )
+        start_x, start_y = self._center_of(source)
+        source.delete("all")
 
-        def finish() -> None:
-            self._stop_ai_animation()
-            self._apply_play(1, card, capture)
+        slot = None
+        if capture:
+            # La prise se lit pendant le vol : proies surlignées, carte posée dessus.
+            for view in self.table_frame.winfo_children():
+                if isinstance(view, CardView) and view.card in capture:
+                    view.addtag_withtag("captured", "card-face")
+                    view.itemconfigure("captured", outline="#8ef5cd", width=4)
+        else:
+            slot = self._refresh_table(incoming=card)
+            assert slot is not None
 
-        def move(frame: int) -> None:
-            if frame < 9:
-                progress = 1 - (1 - frame / 9) ** 2
-                start_x, start_y = center(source)
-                end_x, end_y = center(destination)
+        preview = CardView(self, card=card, compact=slot is not None and slot.compact)
+        self._flight = preview
+        name, verb = ("Vous", "jouez") if player == 0 else ("L’IA", "joue")
+        self.status_var.set(f"{name} {verb} {card}…")
+
+        def frame(index: int) -> None:
+            # Cible recalculée à chaque image : la case fraîchement posée (ou une
+            # table remise en page) n'a sa géométrie qu'après le layout Tk.
+            if slot is not None:
+                end_x, end_y = self._center_of(slot)
+            else:
+                end_x, end_y = self._capture_landing(capture)
+            if index < self.FLIGHT_FRAMES:
+                progress = 1 - (1 - index / (self.FLIGHT_FRAMES - 1)) ** 2
                 preview.place(
                     x=round(start_x + (end_x - start_x) * progress),
                     y=round(start_y + (end_y - start_y) * progress),
                     anchor="center",
                 )
-                self._ai_job = self.after(24, move, frame + 1)
+                self._anim_job = self.after(self.FRAME_MS, frame, index + 1)
                 return
+            if slot is not None:
+                preview.place(in_=slot, x=0, y=0, relx=0.5, rely=0.5, anchor="center")
+                self._anim_job = self.after(
+                    self.LAND_MS, self._finish_play, player, card, capture
+                )
+            else:
+                preview.place(x=round(end_x), y=round(end_y), anchor="center")
+                self._anim_job = self.after(
+                    self.READ_MS, self._fly_to_pile, player, card, capture,
+                    end_x, end_y,
+                )
 
-            preview.place(
-                in_=destination, x=0, y=0, relx=0.5, rely=0.5, anchor="center"
-            )
-            for view in self.table_frame.winfo_children():
-                if isinstance(view, CardView) and view.card in capture:
-                    view.addtag_withtag("ai-capture", "card-face")
-                    view.itemconfigure("ai-capture", outline="#8ef5cd", width=4)
-            self._ai_job = self.after(620 if capture else 430, finish)
-
-        move(0)
+        frame(0)
         # Canvas.lift raises items; use the widget method for the moving card.
         tk.Misc.tkraise(preview)
 
-    def _stop_ai_animation(self) -> None:
-        if self._ai_job is not None:
-            self.after_cancel(self._ai_job)
-            self._ai_job = None
-        if self._ai_preview is not None:
-            self._ai_preview.destroy()
-            self._ai_preview = None
+    def _capture_landing(self, capture: tuple[Card, ...]) -> tuple[float, float]:
+        """Où poser la carte jouée : à cheval sur la proie la plus basse.
+
+        Vingt pixels à cheval seulement : le rang et l'enseigne de chaque
+        proie restent lisibles pendant la pause de lecture.
+        """
+        views = [
+            view for view in self.table_frame.winfo_children()
+            if isinstance(view, CardView) and view.card in capture
+        ]
+        centers = [self._center_of(view) for view in views]
+        mean_x = sum(center[0] for center in centers) / len(centers)
+        lowest_bottom = max(
+            center[1] + view.winfo_height() / 2
+            for center, view in zip(centers, views)
+        )
+        return mean_x, lowest_bottom + 36  # 36 = 56 (demi-carte) - 20 (chevauchement)
+
+    def _fly_to_pile(
+        self,
+        player: int,
+        card: Card,
+        capture: tuple[Card, ...],
+        land_x: float,
+        land_y: float,
+    ) -> None:
+        """La carte jouée et ses proies s'envolent ensemble vers le pli du preneur."""
+        preview = self._flight
+        assert preview is not None
+        floats, starts = [preview], [(land_x, land_y)]
+        for view in list(self.table_frame.winfo_children()):
+            if isinstance(view, CardView) and view.card in capture:
+                center = self._center_of(view)
+                twin = CardView(self, card=view.card, compact=view.compact)
+                twin.place(x=round(center[0]), y=round(center[1]), anchor="center")
+                tk.Misc.tkraise(twin)
+                floats.append(twin)
+                starts.append(center)
+                # Vide la case sans replier la table pendant l'envol.
+                view.delete("all")
+        self._floats = floats
+        # Vise le dos supérieur du tas que ce coup va ajouter (voir _draw_stack),
+        # pas le centre du canevas : les cartes atterrissent dans le pli dessiné.
+        pile = self.pile_views[player]
+        offset = min(len(self.game.captured[player]) + 1, 3) - 1
+        end_x = (
+            pile.winfo_rootx() - self.winfo_rootx()
+            + self.STACK_X + 3 * offset + self.stack_back.width() / 2
+        )
+        end_y = (
+            pile.winfo_rooty() - self.winfo_rooty()
+            + self.STACK_Y + 3 * offset + self.stack_back.height() / 2
+        )
+
+        def frame(index: int) -> None:
+            if index < self.PILE_FRAMES:
+                progress = (index / (self.PILE_FRAMES - 1)) ** 2
+                for mover, (start_x, start_y) in zip(floats, starts):
+                    mover.place(
+                        x=round(start_x + (end_x - start_x) * progress),
+                        y=round(start_y + (end_y - start_y) * progress),
+                        anchor="center",
+                    )
+                self._anim_job = self.after(self.FRAME_MS, frame, index + 1)
+                return
+            self._finish_play(player, card, capture)
+
+        frame(0)
+
+    def _finish_play(
+        self, player: int, card: Card, capture: tuple[Card, ...]
+    ) -> None:
+        self._stop_play_animation()
+        self._apply_play(player, card, capture)
+
+    def _stop_play_animation(self) -> None:
+        if self._anim_job is not None:
+            self.after_cancel(self._anim_job)
+            self._anim_job = None
+        for view in [*self._floats, self._flight]:
+            if view is not None and view.winfo_exists():
+                view.destroy()
+        self._floats = []
+        self._flight = None
 
     def destroy(self) -> None:
-        self._stop_ai_animation()
+        self._stop_play_animation()
         self._clear_flash()
         super().destroy()
 
@@ -951,7 +1068,7 @@ class ChkobbaGUI(tk.Tk):
 
     def _new_game(self) -> None:
         self._close_dialog()
-        self._stop_ai_animation()
+        self._stop_play_animation()
         self._generation += 1
         self.game = Game()
         self.ai = make_ai(self.level)

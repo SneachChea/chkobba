@@ -101,8 +101,86 @@ class GuiSmokeTests(unittest.TestCase):
         gui.game.turn = 0
         gui.refresh()
         gui._human_play(Card(8, "♠"))
+        self._wait_for_gui(gui, lambda: Card(8, "♠") in gui.game.table)
         self.assertNotIn(Card(8, "♠"), gui.game.hands[0])
-        self.assertIn(Card(8, "♠"), gui.game.table)
+
+    def test_human_capture_flies_over_its_prey_before_applying(self):
+        gui = self._playing_window()
+        played, taken, stays = Card(7, "♦"), Card(7, "♥"), Card(2, "♥")
+        gui.game.hands = [[played], [Card(3, "♣")]]
+        gui.game.table = [taken, stays]
+        gui.game.deck = []
+        gui.game.turn = 0
+        gui.refresh()
+        gui.update_idletasks()
+
+        gui._human_play(played)
+        preview = gui._flight
+        self.assertIsNotNone(preview, "Le coup humain doit être animé.")
+        taken_view = gui.table_frame.winfo_children()[0]
+        self._wait_for_gui(gui, lambda: bool(taken_view.find_withtag("captured")))
+        self.assertEqual(
+            gui.game.table, [taken, stays], "L’animation doit précéder le coup."
+        )
+        self.assertEqual(gui.game.turn, 0)
+
+        gui.update_idletasks()
+        prey_x = taken_view.winfo_rootx() + taken_view.winfo_width() / 2
+        prey_top = taken_view.winfo_rooty()
+        prey_bottom = taken_view.winfo_rooty() + taken_view.winfo_height()
+
+        def resting_on_prey():
+            if not preview.winfo_exists():
+                return False
+            return (
+                abs(preview.winfo_rootx() + preview.winfo_width() / 2 - prey_x) <= 3
+                and abs(preview.winfo_rooty() + preview.winfo_height() / 2
+                        - (prey_bottom + 36)) <= 3
+            )
+
+        self._wait_for_gui(gui, resting_on_prey)
+        # À cheval sur la proie (20 px) : son rang et son enseigne restent
+        # lisibles pendant toute la pause de lecture.
+        self.assertGreaterEqual(preview.winfo_rooty(), prey_top + 45)
+
+        self._wait_for_gui(gui, lambda: gui.game.turn == 1)
+        self.assertEqual(gui.game.captured[0], [played, taken])
+        self.assertEqual(gui.game.table, [stays])
+        self.assertEqual(gui.game.hands[0], [])
+
+    def test_discard_flight_converges_on_its_laid_out_slot(self):
+        gui = self._playing_window()
+        played = Card(1, "♣")
+        gui.game.hands = [[Card(8, "♠")], [played]]
+        gui.game.table = [Card(rank, "♦") for rank in range(5, 11)]
+        gui.game.deck = []
+        gui.game.turn = 1
+        gui.refresh()
+        gui.update_idletasks()
+
+        gui._ai_turn(gui._generation)
+        preview = gui._flight
+        slot = gui.table_frame.winfo_children()[-1]
+        gui.update_idletasks()
+        # La 7e carte fait repasser la table en compact : la case vient d'être
+        # posée et sa géométrie n'existe qu'après le layout.
+        slot_x = slot.winfo_rootx() + slot.winfo_width() / 2
+        slot_y = slot.winfo_rooty() + slot.winfo_height() / 2
+        seen_near = []
+
+        def converges():
+            if not preview.winfo_exists():
+                return bool(seen_near)
+            if float(preview.place_info().get("relx", 0)):
+                return bool(seen_near)  # atterri : position exacte garantie ailleurs
+            if (
+                abs(preview.winfo_rootx() + preview.winfo_width() / 2 - slot_x) <= 10
+                and abs(preview.winfo_rooty() + preview.winfo_height() / 2 - slot_y) <= 10
+            ):
+                seen_near.append(True)
+            return bool(seen_near)
+
+        self._wait_for_gui(gui, converges)
 
     def test_last_deal_banner(self):
         gui = self._playing_window()
@@ -126,9 +204,8 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(view, gui.focus_get())
 
         view.event_generate("<Return>")
-        gui.update()
+        self._wait_for_gui(gui, lambda: Card(8, "♠") in gui.game.table)
         self.assertNotIn(Card(8, "♠"), gui.game.hands[0])
-        self.assertIn(Card(8, "♠"), gui.game.table)
 
     def test_hidden_hand_and_deck_show_card_back_image(self):
         gui = self._playing_window()
@@ -233,10 +310,10 @@ class GuiSmokeTests(unittest.TestCase):
         gui.refresh()
         gui.update_idletasks()
         gui._schedule_ai()
-        self._wait_for_gui(gui, lambda: gui._ai_preview is not None)
+        self._wait_for_gui(gui, lambda: gui._flight is not None)
 
         self.assertEqual(gui.game.turn, 1, "L’animation doit précéder le coup.")
-        preview = gui._ai_preview
+        preview = gui._flight
         self.assertEqual(preview.card, played)
         self.assertIsNone(preview.back)
         self.assertIsNotNone(gui.ai_hand_frame.winfo_children()[1].back)
@@ -244,11 +321,31 @@ class GuiSmokeTests(unittest.TestCase):
         start = (preview.winfo_rootx(), preview.winfo_rooty())
 
         table_views = gui.table_frame.winfo_children()
-        self._wait_for_gui(gui, lambda: bool(table_views[0].find_withtag("ai-capture")))
-        self.assertNotEqual((preview.winfo_rootx(), preview.winfo_rooty()), start)
+        self.assertTrue(
+            table_views[0].find_withtag("captured"),
+            "Les proies sont surlignées dès le départ du vol.",
+        )
+        self._wait_for_gui(
+            gui, lambda: (preview.winfo_rootx(), preview.winfo_rooty()) != start
+        )
         self.assertEqual(gui.game.table, captured + [stays])
-        highlighted = [view.card for view in table_views if view.find_withtag("ai-capture")]
+        highlighted = [view.card for view in table_views if view.find_withtag("captured")]
         self.assertEqual(highlighted, captured)
+
+        self._wait_for_gui(gui, lambda: bool(gui._floats))
+        pile = gui.pile_views[1]
+        offset = min(len(gui.game.captured[1]) + 1, 3) - 1  # le dos que ce coup ajoute
+        stack_x = pile.winfo_rootx() + gui.STACK_X + 3 * offset + gui.stack_back.width() / 2
+        stack_y = pile.winfo_rooty() + gui.STACK_Y + 3 * offset + gui.stack_back.height() / 2
+
+        def joins_the_pile():
+            return any(
+                abs(view.winfo_rootx() + view.winfo_width() / 2 - stack_x) <= 30
+                and abs(view.winfo_rooty() + view.winfo_height() / 2 - stack_y) <= 30
+                for view in gui._floats
+            )
+
+        self._wait_for_gui(gui, joins_the_pile)
 
         self._wait_for_gui(gui, lambda: gui.game.turn == 0)
         self.assertEqual(gui.game.hands[1], [hidden])
@@ -267,7 +364,7 @@ class GuiSmokeTests(unittest.TestCase):
         gui._ai_turn(gui._generation)
 
         self.assertEqual(gui.game.table, [stays])
-        preview = gui._ai_preview
+        preview = gui._flight
         self.assertEqual(preview.card, played)
         self._wait_for_gui(gui, lambda: float(preview.place_info()["relx"]) == 0.5)
         gui.update_idletasks()
@@ -293,9 +390,9 @@ class GuiSmokeTests(unittest.TestCase):
         gui.update_idletasks()
         gui._ai_turn(gui._generation)
 
-        preview = gui._ai_preview
+        preview = gui._flight
         taken_view = gui.table_frame.winfo_children()[0]
-        self._wait_for_gui(gui, lambda: bool(taken_view.find_withtag("ai-capture")))
+        self._wait_for_gui(gui, lambda: bool(taken_view.find_withtag("captured")))
         errors = []
         gui.report_callback_exception = lambda *error: errors.append(error)
         gui._new_game()
@@ -307,7 +404,7 @@ class GuiSmokeTests(unittest.TestCase):
         gui.wait_variable(elapsed)
 
         self.assertFalse(preview.winfo_exists())
-        self.assertIsNone(gui._ai_preview)
+        self.assertIsNone(gui._flight)
         self.assertIsNone(gui.game.last_play)
         self.assertEqual(gui.game.table, expected_table)
         self.assertEqual(gui.game.hands, expected_hands)
