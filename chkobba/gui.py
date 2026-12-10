@@ -128,6 +128,14 @@ class CardView(tk.Canvas):
         self._focused = False
         self._apply_border()
 
+    def set_compact(self, compact: bool) -> None:
+        if self.compact == compact:
+            return
+        self.compact = compact
+        self.width, self.height = (58, 82) if compact else (self.WIDTH, self.HEIGHT)
+        self.configure(width=self.width, height=self.height)
+        self._draw()
+
     def _apply_border(self) -> None:
         if self._border is None or self.card is None:
             return
@@ -173,6 +181,9 @@ class ChkobbaGUI(tk.Tk):
         self._anim_job: str | None = None
         self._flight: CardView | None = None
         self._floats: list[CardView] = []
+        self.table_views: list[CardView] = []
+        self.ai_views: list[CardView] = []
+        self.human_views: list[CardView] = []
         self._generation = 0
         self._announced_last_deal = False
 
@@ -437,19 +448,8 @@ class ChkobbaGUI(tk.Tk):
             child.destroy()
 
     def _refresh_hands(self) -> None:
-        self._clear(self.ai_hand_frame)
-        for _ in self.game.hands[1]:
-            CardView(self.ai_hand_frame, back=self.card_back).pack(side="left", padx=4)
-        self._clear(self.human_hand_frame)
-        self.human_views: list[CardView] = []
-        for card in self.game.hands[0]:
-            view = CardView(
-                self.human_hand_frame,
-                card=card,
-                command=lambda current=card: self._human_play(current),
-            )
-            view.pack(side="left", padx=4)
-            self.human_views.append(view)
+        self._sync_ai_hand()
+        self._sync_human_hand()
         if (
             self.game.phase == "playing"
             and self.game.turn == 0
@@ -457,14 +457,70 @@ class ChkobbaGUI(tk.Tk):
         ):
             self.human_views[0].focus_set()
 
+    def _sync_ai_hand(self) -> None:
+        remaining = self.ai_views[:]
+        for view in [view for view in remaining if not view.find_all()]:
+            # La vue vidée par l'animation est la carte jouée : elle quitte la main.
+            remaining.remove(view)
+            view.destroy()
+        while len(remaining) > len(self.game.hands[1]):
+            remaining.pop().destroy()
+        while len(remaining) < len(self.game.hands[1]):
+            view = CardView(self.ai_hand_frame, back=self.card_back)
+            view.pack(side="left", padx=4)
+            remaining.append(view)
+        self.ai_views = remaining
+
+    def _sync_human_hand(self) -> None:
+        remaining = self.human_views[:]
+        kept: list[CardView] = []
+        for card in self.game.hands[0]:
+            view = next((view for view in remaining if view.card == card), None)
+            if view is None:
+                view = self._new_human_view(card)
+            else:
+                remaining.remove(view)
+            kept.append(view)
+        for view in remaining:
+            view.destroy()
+        self.human_views = kept
+        if [view.card for view in kept] != self.game.hands[0]:
+            # Ordre inattendu (nouvelle main) : reconstruire dans l'ordre du modèle.
+            for view in kept:
+                view.destroy()
+            self.human_views = [self._new_human_view(card) for card in self.game.hands[0]]
+
+    def _new_human_view(self, card: Card) -> CardView:
+        view = CardView(
+            self.human_hand_frame,
+            card=card,
+            command=lambda current=card: self._human_play(current),
+        )
+        view.pack(side="left", padx=4)
+        return view
+
     def _refresh_table(self, incoming: Card | None = None) -> CardView | None:
-        self._clear(self.table_frame)
         if self.game.phase == "cut":
+            self._clear(self.table_frame)
+            self.table_views = []
             self._show_cut()
             return None
+        self._drop_table_chrome()
         cards = self.game.table
         if incoming is not None:
             cards = [*cards, incoming]
+        remaining = self.table_views[:]
+        kept: list[CardView] = []
+        for card in cards:
+            view = next((view for view in remaining if view.card == card), None)
+            if view is None:
+                view = CardView(self.table_frame, card=card)
+            else:
+                remaining.remove(view)
+            kept.append(view)
+        for view in remaining:
+            view.destroy()
+        self.table_views = kept
         if not cards:
             tk.Label(
                 self.table_frame,
@@ -476,14 +532,23 @@ class ChkobbaGUI(tk.Tk):
             return None
         columns = 7
         compact = len(cards) >= columns
-        for index, card in enumerate(cards):
-            view = CardView(self.table_frame, card=card, compact=compact)
+        for index, view in enumerate(self.table_views):
+            view.set_compact(compact)
+            if not view.find_all():
+                view._draw()
             view.grid(row=index // columns, column=index % columns, padx=3, pady=3)
-            if incoming is not None and index == len(cards) - 1:
-                # Réserver la case de la défausse sans encore modifier la partie.
-                view.delete("all")
-                return view
+        if incoming is not None:
+            # Réserver la case de la défausse sans encore modifier la partie.
+            slot = self.table_views[-1]
+            slot.delete("all")
+            return slot
         return None
+
+    def _drop_table_chrome(self) -> None:
+        known = set(self.table_views)
+        for child in self.table_frame.winfo_children():
+            if child not in known:
+                child.destroy()
 
     def _show_cut(self) -> None:
         card = self.game.cut_card
@@ -834,19 +899,20 @@ class ChkobbaGUI(tk.Tk):
         """Où poser la carte jouée : à cheval sur la proie la plus basse.
 
         Vingt pixels à cheval seulement : le rang et l'enseigne de chaque
-        proie restent lisibles pendant la pause de lecture.
+        proie restent lisibles pendant la pause de lecture. Sur la proie la
+        plus basse, pas au milieu du groupe : une somme étalée sur plusieurs
+        colonnes doit garder la carte jouée sur une proie réelle.
         """
         views = [
             view for view in self.table_frame.winfo_children()
             if isinstance(view, CardView) and view.card in capture
         ]
-        centers = [self._center_of(view) for view in views]
-        mean_x = sum(center[0] for center in centers) / len(centers)
-        lowest_bottom = max(
-            center[1] + view.winfo_height() / 2
-            for center, view in zip(centers, views)
+        lowest = max(
+            views, key=lambda view: view.winfo_rooty() + view.winfo_height()
         )
-        return mean_x, lowest_bottom + 36  # 36 = 56 (demi-carte) - 20 (chevauchement)
+        center_x, center_y = self._center_of(lowest)
+        # 36 = 56 (demi-carte) - 20 (chevauchement)
+        return center_x, center_y + lowest.winfo_height() / 2 + 36
 
     def _fly_to_pile(
         self,
@@ -871,18 +937,7 @@ class ChkobbaGUI(tk.Tk):
                 # Vide la case sans replier la table pendant l'envol.
                 view.delete("all")
         self._floats = floats
-        # Vise le dos supérieur du tas que ce coup va ajouter (voir _draw_stack),
-        # pas le centre du canevas : les cartes atterrissent dans le pli dessiné.
-        pile = self.pile_views[player]
-        offset = min(len(self.game.captured[player]) + 1, 3) - 1
-        end_x = (
-            pile.winfo_rootx() - self.winfo_rootx()
-            + self.STACK_X + 3 * offset + self.stack_back.width() / 2
-        )
-        end_y = (
-            pile.winfo_rooty() - self.winfo_rooty()
-            + self.STACK_Y + 3 * offset + self.stack_back.height() / 2
-        )
+        end_x, end_y = self._pile_landing(player)
 
         def frame(index: int) -> None:
             if index < self.PILE_FRAMES:
@@ -898,6 +953,16 @@ class ChkobbaGUI(tk.Tk):
             self._finish_play(player, card, capture)
 
         frame(0)
+
+    def _pile_landing(self, player: int) -> tuple[float, float]:
+        """Le dos supérieur du pli : l'offset 0 est dessiné en dernier (voir _draw_stack)."""
+        pile = self.pile_views[player]
+        return (
+            pile.winfo_rootx() - self.winfo_rootx()
+            + self.STACK_X + self.stack_back.width() / 2,
+            pile.winfo_rooty() - self.winfo_rooty()
+            + self.STACK_Y + self.stack_back.height() / 2,
+        )
 
     def _finish_play(
         self, player: int, card: Card, capture: tuple[Card, ...]

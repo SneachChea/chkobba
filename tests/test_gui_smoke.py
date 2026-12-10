@@ -182,6 +182,196 @@ class GuiSmokeTests(unittest.TestCase):
 
         self._wait_for_gui(gui, converges)
 
+    def test_refresh_keeps_the_same_card_views(self):
+        gui = self._playing_window()
+        gui.game.table = [Card(2, "♥"), Card(3, "♣")]
+        gui.game.hands = [[Card(8, "♠"), Card(6, "♣")], [Card(4, "♦")]]
+        gui.game.deck = [Card(5, "♦")]
+        gui.game.turn = 0
+        gui.refresh()
+        gui.update_idletasks()
+        table = list(gui.table_frame.winfo_children())
+        hand = list(gui.human_hand_frame.winfo_children())
+        ai = list(gui.ai_hand_frame.winfo_children())
+
+        gui.refresh()
+        gui.update_idletasks()
+
+        self.assertEqual(list(gui.table_frame.winfo_children()), table)
+        self.assertEqual(list(gui.human_hand_frame.winfo_children()), hand)
+        self.assertEqual(list(gui.ai_hand_frame.winfo_children()), ai)
+
+    def test_human_discard_keeps_the_table_and_reuses_its_slot(self):
+        gui = self._playing_window()
+        played = Card(4, "♣")
+        gui.game.hands = [[played, Card(6, "♠")], [Card(8, "♦")]]
+        gui.game.table = [Card(2, "♥"), Card(3, "♣")]
+        gui.game.deck = [Card(5, "♦")]
+        gui.game.turn = 0
+        gui.refresh()
+        gui.update_idletasks()
+        table = list(gui.table_frame.winfo_children())
+        hand = list(gui.human_hand_frame.winfo_children())
+        remaining = next(view for view in hand if view.card == Card(6, "♠"))
+
+        gui._human_play(played)
+        children = list(gui.table_frame.winfo_children())
+        slot = children[-1]
+        self.assertEqual(children[:-1], table, "Le vol ne doit pas reconstruire la table.")
+        self.assertNotIn(slot, table)
+
+        self._wait_for_gui(gui, lambda: gui.game.turn == 1)
+        self.assertIs(gui.table_frame.winfo_children()[-1], slot)
+        self.assertTrue(slot.find_all(), "La case réservée doit être dessinée après le coup.")
+        self.assertIs(
+            next(
+                view for view in gui.human_hand_frame.winfo_children()
+                if view.card == Card(6, "♠")
+            ),
+            remaining,
+            "Les cartes restantes de la main gardent leur vue.",
+        )
+
+    def test_capture_keeps_the_remaining_table_views(self):
+        gui = self._playing_window()
+        played, taken, stays = Card(7, "♦"), Card(7, "♥"), Card(2, "♥")
+        gui.game.hands = [[played], [Card(3, "♣")]]
+        gui.game.table = [taken, stays]
+        gui.game.deck = [Card(4, "♦")]
+        gui.game.turn = 0
+        gui.refresh()
+        gui.update_idletasks()
+        stays_view = next(
+            view for view in gui.table_frame.winfo_children() if view.card == stays
+        )
+
+        gui._human_play(played)
+        self._wait_for_gui(gui, lambda: gui.game.turn == 1)
+
+        self.assertIs(
+            next(
+                view for view in gui.table_frame.winfo_children()
+                if view.card == stays
+            ),
+            stays_view,
+            "La carte qui reste sur la table garde sa vue.",
+        )
+
+    def test_table_views_shrink_in_place_when_the_table_reaches_seven(self):
+        gui = self._playing_window()
+        gui.game.table = [Card(rank, "♦") for rank in range(1, 7)]
+        gui.game.hands = [[Card(8, "♠")], [Card(9, "♣")]]
+        gui.game.deck = [Card(10, "♦")]
+        gui.game.turn = 0
+        gui.refresh()
+        gui.update_idletasks()
+        views = list(gui.table_frame.winfo_children())
+        self.assertFalse(views[0].compact)
+
+        gui.game.table.append(Card(7, "♦"))
+        gui.refresh()
+        gui.update_idletasks()
+
+        self.assertEqual(list(gui.table_frame.winfo_children())[:6], views)
+        self.assertTrue(all(view.compact for view in views))
+        self.assertEqual(int(views[0].cget("width")), 58)
+
+    def test_second_human_click_during_the_flight_is_ignored(self):
+        gui = self._playing_window()
+        played = Card(8, "♠")
+        gui.game.hands = [[played, Card(6, "♣")], [Card(3, "♣")]]
+        gui.game.table = [Card(2, "♥")]
+        gui.game.deck = [Card(4, "♦")]
+        gui.game.turn = 0
+        gui.refresh()
+        gui.update_idletasks()
+        errors = []
+        gui.report_callback_exception = lambda *error: errors.append(error)
+
+        gui._human_play(played)
+        first = gui._flight
+        self.assertIsNotNone(first)
+        gui._human_play(played)
+        self.assertIs(gui._flight, first)
+
+        self._wait_for_gui(gui, lambda: gui.game.turn == 1)
+        self.assertEqual(gui.game.table, [Card(2, "♥"), played])
+        self.assertEqual(gui.game.hands[0], [Card(6, "♣")])
+        self.assertFalse(errors)
+
+    def test_capture_landing_hovers_the_lowest_prey(self):
+        gui = self._playing_window()
+        gui.game.table = [Card(rank, "♦") for rank in range(1, 10)]
+        gui.game.hands = [[Card(8, "♠")], [Card(9, "♣")]]
+        gui.game.deck = [Card(10, "♦")]
+        gui.game.turn = 0
+        gui.refresh()
+        gui.update_idletasks()
+        captured = (gui.game.table[0], gui.game.table[8])
+        views = [
+            view for view in gui.table_frame.winfo_children()
+            if view.card in captured
+        ]
+        lowest = max(
+            views, key=lambda view: view.winfo_rooty() + view.winfo_height()
+        )
+
+        x, y = gui._capture_landing(captured)
+
+        self.assertAlmostEqual(
+            x,
+            lowest.winfo_rootx() - gui.winfo_rootx() + lowest.winfo_width() / 2,
+            delta=1,
+        )
+        self.assertAlmostEqual(
+            y,
+            lowest.winfo_rooty() - gui.winfo_rooty()
+            + lowest.winfo_height() + 36,
+            delta=1,
+        )
+
+    def test_ai_discard_removes_the_played_view_and_keeps_the_other(self):
+        gui = self._playing_window()
+        played, other = Card(9, "♠"), Card(8, "♦")
+        gui.game.hands = [[Card(8, "♠")], [played, other]]
+        gui.game.table = [Card(2, "♥")]
+        gui.game.deck = [Card(4, "♦")]
+        gui.game.turn = 1
+        gui.refresh()
+        gui.update_idletasks()
+        first, second = gui.ai_hand_frame.winfo_children()
+        gui.ai.choose = lambda game, player: (played, ())
+
+        gui._ai_turn(gui._generation)
+        self._wait_for_gui(gui, lambda: gui.game.turn == 0)
+
+        self.assertFalse(first.winfo_exists(), "La carte jouée doit quitter la main.")
+        self.assertTrue(second.winfo_exists(), "La carte non jouée doit rester.")
+        self.assertEqual(gui.ai_hand_frame.winfo_children(), [second])
+        self.assertEqual(gui.game.hands[1], [other])
+
+    def test_pile_landing_aims_at_the_top_back(self):
+        gui = self._playing_window()
+        gui.game.captured[0] = [Card(1, "♥"), Card(2, "♦")]
+        gui.refresh()
+        gui.update_idletasks()
+        pile = gui.pile_views[0]
+        top = pile.find_withtag("card-back")[-1]
+        left, top_y, right, bottom = pile.bbox(top)
+
+        x, y = gui._pile_landing(0)
+
+        self.assertAlmostEqual(
+            x,
+            pile.winfo_rootx() - gui.winfo_rootx() + (left + right) / 2,
+            delta=1,
+        )
+        self.assertAlmostEqual(
+            y,
+            pile.winfo_rooty() - gui.winfo_rooty() + (top_y + bottom) / 2,
+            delta=1,
+        )
+
     def test_last_deal_banner(self):
         gui = self._playing_window()
         gui.game.deal_index = 6
