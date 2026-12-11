@@ -43,7 +43,8 @@ class ChkobbaAI:
         self.rng = random.Random(seed)
 
     def keep_cut(self, card: Card) -> bool:
-        return _card_value(card) >= 2
+        """Garde les 7 et figures, pose les cartes plus basses."""
+        return card.rank >= 7
 
     def choose(
         self, game: Game, player: int = 1
@@ -159,7 +160,8 @@ class HardAI:
         self.rng = random.Random(seed)
 
     def keep_cut(self, card: Card) -> bool:
-        return _card_value(card) >= 2
+        """Garde les 7 et figures, pose les cartes plus basses."""
+        return card.rank >= 7
 
     def choose(
         self, game: Game, player: int = 1

@@ -21,11 +21,26 @@ class HiddenCards(list):
 
 
 class AITests(unittest.TestCase):
-    def test_ai_keeps_valuable_cut_cards(self):
-        ai = ChkobbaAI()
-        self.assertTrue(ai.keep_cut(Card(7, "♦")))
-        self.assertTrue(ai.keep_cut(Card(6, "♥")))
-        self.assertFalse(ai.keep_cut(Card(2, "♠")))
+    def test_ai_keeps_cut_cards_from_seven_up(self):
+        for ai in (ChkobbaAI(), HardAI()):
+            for card in (
+                Card(7, "♦"),
+                Card(7, "♠"),
+                Card(8, "♠"),
+                Card(9, "♥"),
+                Card(10, "♣"),
+            ):
+                self.assertTrue(ai.keep_cut(card), card)
+
+    def test_ai_places_cut_cards_below_seven(self):
+        for ai in (ChkobbaAI(), HardAI()):
+            for card in (
+                Card(1, "♦"),
+                Card(2, "♠"),
+                Card(6, "♥"),
+                Card(6, "♦"),
+            ):
+                self.assertFalse(ai.keep_cut(card), card)
 
     def test_all_levels_choose_a_cut(self):
         for ai in (ChkobbaAI(), HardAI()):
