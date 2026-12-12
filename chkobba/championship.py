@@ -16,6 +16,17 @@ PRIOR_SIGMA = 400.0
 DEFAULT_ROUNDS = 10
 DEFAULT_SEED = 0
 DEFAULT_LEVELS = tuple(LEVELS)
+PROTOCOLS = ("v1", "v2")
+
+# shortcut: plafond d'indices par série v2, largement au-delà de tout benchmark
+_V2_INDEX_SPAN = 1_000_000
+
+
+def v2_seed(series: int, index: int) -> int:
+    """Graine d'une paire (série, indice) : injective et sans lien avec les niveaux."""
+    if not 0 <= index < _V2_INDEX_SPAN:
+        raise ValueError("l'indice de paire dépasse la plage du protocole v2")
+    return series * _V2_INDEX_SPAN + index
 
 
 def play_game(level0: str, level1: str, seed: int) -> dict:
@@ -55,6 +66,34 @@ def schedule(
             game_seed = seed * block + pair_index * rounds + index
             games.append((a, b, game_seed))
             games.append((b, a, game_seed))
+    return games
+
+
+def _pairs(levels: Sequence[str]) -> list[tuple[str, str]]:
+    return [
+        (first, second)
+        for index, first in enumerate(levels)
+        for second in levels[index + 1 :]
+    ]
+
+
+def schedule_v2(
+    levels: Sequence[str],
+    rounds: int,
+    start: int,
+    seed: int,
+) -> list[tuple[str, str, int]]:
+    """Protocole v2 : chaque duel joue les indices start..start+rounds-1 de la série.
+
+    Les graines ne dépendent que de (série, indice) : ajouter un niveau ou
+    découper en tranches ne change aucune partie.
+    """
+    games: list[tuple[str, str, int]] = []
+    for first, second in _pairs(levels):
+        for index in range(start, start + rounds):
+            game_seed = v2_seed(seed, index)
+            games.append((first, second, game_seed))
+            games.append((second, first, game_seed))
     return games
 
 
@@ -127,32 +166,81 @@ def run_championship(
     rounds: int = DEFAULT_ROUNDS,
     seed: int = DEFAULT_SEED,
     levels: Sequence[str] | None = None,
+    protocol: str = "v1",
+    start: int = 0,
 ) -> dict:
     """Joue le calendrier complet et retourne protocole, parties et cotes."""
     if rounds < 1:
         raise ValueError("le nombre d'allers-retours doit être au moins 1")
+    if start < 0:
+        raise ValueError("l'indice de départ doit être positif")
+    if protocol not in PROTOCOLS:
+        raise ValueError(f"protocole inconnu : {protocol}")
+    if protocol == "v1" and start:
+        raise ValueError("l'indice de départ n'existe qu'avec le protocole v2")
     levels = tuple(levels or DEFAULT_LEVELS)
-    games = [
-        play_game(level0, level1, game_seed)
-        for level0, level1, game_seed in schedule(levels, rounds, seed)
-    ]
+    unknown = [level for level in levels if level.lower() not in LEVELS]
+    if unknown:
+        raise ValueError(f"niveaux inconnus : {', '.join(unknown)}")
+    if protocol == "v1":
+        games = [
+            play_game(level0, level1, game_seed)
+            for level0, level1, game_seed in schedule(levels, rounds, seed)
+        ]
+        results = [
+            (game["levels"][0], game["levels"][1], game["winner"]) for game in games
+        ]
+        return {
+            "protocol": {
+                "version": 1,
+                "levels": list(levels),
+                "rounds": rounds,
+                "seed": seed,
+                "elo": {"center": START_RATING, "prior_sigma": PRIOR_SIGMA},
+            },
+            "games": games,
+            "ratings": fit_elo(levels, results),
+        }
+
+    flat = schedule_v2(levels, rounds, start, seed)
+    step = 2 * rounds
+    duels = []
+    for first, second in _pairs(levels):
+        block, flat = flat[:step], flat[step:]
+        games = [play_game(level0, level1, game_seed) for level0, level1, game_seed in block]
+        duels.append(
+            {
+                "levels": [first, second],
+                "series": seed,
+                "start": start,
+                "rounds": rounds,
+                "games": games,
+            }
+        )
     results = [
-        (game["levels"][0], game["levels"][1], game["winner"]) for game in games
+        (game["levels"][0], game["levels"][1], game["winner"])
+        for duel in duels
+        for game in duel["games"]
     ]
     return {
         "protocol": {
+            "version": 2,
             "levels": list(levels),
             "rounds": rounds,
             "seed": seed,
+            "start": start,
             "elo": {"center": START_RATING, "prior_sigma": PRIOR_SIGMA},
         },
-        "games": games,
+        "duels": duels,
         "ratings": fit_elo(levels, results),
     }
 
 
 def format_report(report: dict) -> str:
     """Rapport lisible : classement Elo et bilan de chaque duel."""
+    protocol = report["protocol"]
+    if protocol.get("version", 1) == 2:
+        return _format_v2_report(report)
     games = report["games"]
     levels = report["protocol"]["levels"]
     ratings = report["ratings"]
@@ -191,6 +279,49 @@ def format_report(report: dict) -> str:
     return "\n".join(lines)
 
 
+def _format_v2_report(report: dict) -> str:
+    """Rapport v2 : Elo résumé et bilan de chaque duel (stats détaillées en §1.3)."""
+    protocol = report["protocol"]
+    levels = tuple(protocol["levels"])
+    ratings = report["ratings"]
+    wins = dict.fromkeys(levels, 0)
+    losses = dict.fromkeys(levels, 0)
+    games_count = 0
+    for duel in report["duels"]:
+        for game in duel["games"]:
+            winner = game["winner"]
+            loser = (
+                game["levels"][1] if winner == game["levels"][0] else game["levels"][0]
+            )
+            wins[winner] += 1
+            losses[loser] += 1
+            games_count += 1
+
+    lines = [
+        f"Benchmark Chkobba v2 — série {protocol['seed']}, "
+        f"{protocol['rounds']} paires par duel à partir de l'indice "
+        f"{protocol['start']} ({games_count} parties)",
+        "",
+        "Classement Elo (moyenne 1500)",
+    ]
+    ranking = sorted(levels, key=lambda level: ratings[level], reverse=True)
+    for position, level in enumerate(ranking, 1):
+        lines.append(
+            f"{position}. {level.capitalize():<10} {ratings[level]:5.0f}  "
+            f"({wins[level]} V, {losses[level]} D)"
+        )
+
+    lines.extend(("", "Duels"))
+    for duel in report["duels"]:
+        first, second = duel["levels"]
+        first_wins = sum(1 for game in duel["games"] if game["winner"] == first)
+        lines.append(
+            f"{first.capitalize()} — {second.capitalize()} : "
+            f"{first_wins}–{len(duel['games']) - first_wins}"
+        )
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> None:
     """Commande `chkobba-bench` : championnat, rapport et export JSON."""
     parser = argparse.ArgumentParser(
@@ -200,13 +331,29 @@ def main(argv: list[str] | None = None) -> None:
         "--rounds",
         type=int,
         default=DEFAULT_ROUNDS,
-        help=f"allers-retours par duel (défaut : {DEFAULT_ROUNDS})",
+        help=f"allers-retours par duel ; en v2, paires par duel (défaut : {DEFAULT_ROUNDS})",
     )
     parser.add_argument(
         "--seed",
         type=int,
         default=DEFAULT_SEED,
-        help=f"graine du championnat (défaut : {DEFAULT_SEED})",
+        help=f"graine (v1) ou numéro de série (v2) (défaut : {DEFAULT_SEED})",
+    )
+    parser.add_argument(
+        "--protocol",
+        choices=PROTOCOLS,
+        default="v1",
+        help="v1 : calendrier historique ; v2 : paires stables partagées (défaut : v1)",
+    )
+    parser.add_argument(
+        "--levels",
+        help="niveaux participants, séparés par des virgules (défaut : tous)",
+    )
+    parser.add_argument(
+        "--start",
+        type=int,
+        default=0,
+        help="indice de la première paire, protocole v2 uniquement (défaut : 0)",
     )
     parser.add_argument(
         "--json",
@@ -214,9 +361,21 @@ def main(argv: list[str] | None = None) -> None:
         help="écrit le protocole et les résultats dans ce fichier JSON",
     )
     args = parser.parse_args(argv)
+    levels = (
+        [name.strip() for name in args.levels.split(",")] if args.levels else None
+    )
 
     started = time.perf_counter()
-    report = run_championship(args.rounds, args.seed)
+    try:
+        report = run_championship(
+            args.rounds,
+            args.seed,
+            levels=levels,
+            protocol=args.protocol,
+            start=args.start,
+        )
+    except ValueError as error:
+        parser.error(str(error))
     elapsed = time.perf_counter() - started
     print(format_report(report))
     print(f"\nDurée : {elapsed:.1f} s")

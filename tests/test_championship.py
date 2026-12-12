@@ -1,15 +1,22 @@
+import contextlib
+import io
 import json
 import random
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from chkobba import championship
 from chkobba.championship import (
     fit_elo,
     format_report,
+    main,
     play_game,
     run_championship,
     schedule,
+    schedule_v2,
+    v2_seed,
 )
 from chkobba.engine import TARGET_SCORE
 
@@ -134,6 +141,128 @@ class ChampionshipTests(unittest.TestCase):
         self.assertIn("Facile", text)
         self.assertIn("Moyen", text)
         self.assertIn("Duels", text)
+
+
+class V2ScheduleTests(unittest.TestCase):
+    def test_v2_seeds_ignore_the_level_list(self):
+        two = schedule_v2(("facile", "moyen"), rounds=2, start=0, seed=5)
+        three = schedule_v2(("facile", "moyen", "difficile"), rounds=2, start=0, seed=5)
+        duel = [
+            game for game in three if set(game[:2]) == {"facile", "moyen"}
+        ]
+        self.assertEqual(two, duel)
+
+    def test_v2_a_later_batch_extends_the_series(self):
+        head = schedule_v2(("facile", "moyen"), rounds=4, start=0, seed=5)
+        tail = schedule_v2(("facile", "moyen"), rounds=2, start=2, seed=5)
+        self.assertEqual(head[-4:], tail)
+
+    def test_v2_completes_each_pair_before_the_next_index(self):
+        games = schedule_v2(("facile", "moyen"), rounds=2, start=0, seed=9)
+        for first, second in (games[0:2], games[2:4]):
+            self.assertEqual(first[2], second[2])
+            self.assertEqual(first[:2], tuple(reversed(second[:2])))
+
+    def test_v2_level_permutation_keeps_indices_stable(self):
+        straight = schedule_v2(("facile", "moyen"), rounds=1, start=0, seed=3)
+        swapped = schedule_v2(("moyen", "facile"), rounds=1, start=0, seed=3)
+        self.assertEqual(
+            [game[2] for game in straight], [game[2] for game in swapped]
+        )
+
+    def test_v2_seed_is_injective_per_series(self):
+        self.assertNotEqual(v2_seed(0, 5), v2_seed(1, 5))
+        with self.assertRaises(ValueError):
+            v2_seed(0, 999_999_999)
+
+
+class V2ProtocolTests(unittest.TestCase):
+    LEVELS = ("facile", "moyen")
+
+    def test_v2_report_pairs_seats_on_shared_seeds(self):
+        report = run_championship(
+            rounds=2, seed=11, levels=self.LEVELS, protocol="v2"
+        )
+        self.assertEqual(report["protocol"]["version"], 2)
+        self.assertEqual(report["protocol"]["start"], 0)
+        self.assertEqual(len(report["duels"]), 1)
+        games = report["duels"][0]["games"]
+        self.assertEqual(len(games), 4)
+        self.assertEqual(games[0]["seed"], games[1]["seed"])
+        self.assertNotEqual(games[0]["seed"], games[2]["seed"])
+
+    def test_v2_seeds_do_not_depend_on_participating_levels(self):
+        report = run_championship(
+            rounds=2, seed=11, levels=self.LEVELS, protocol="v2"
+        )
+        full = run_championship(
+            rounds=2, seed=11, levels=("facile", "moyen", "difficile"), protocol="v2"
+        )
+        duel = next(
+            d for d in full["duels"] if set(d["levels"]) == set(self.LEVELS)
+        )
+        self.assertEqual(
+            [game["seed"] for game in duel["games"]],
+            [game["seed"] for game in report["duels"][0]["games"]],
+        )
+
+    def test_v2_batch_split_reproduces_the_whole_run(self):
+        whole = run_championship(
+            rounds=2, seed=11, levels=self.LEVELS, protocol="v2"
+        )
+        first = run_championship(
+            rounds=1, seed=11, levels=self.LEVELS, protocol="v2", start=0
+        )
+        second = run_championship(
+            rounds=1, seed=11, levels=self.LEVELS, protocol="v2", start=1
+        )
+        self.assertEqual(
+            whole["duels"][0]["games"],
+            first["duels"][0]["games"] + second["duels"][0]["games"],
+        )
+
+    def test_start_requires_protocol_v2(self):
+        with self.assertRaises(ValueError):
+            run_championship(rounds=1, levels=self.LEVELS, start=3)
+
+    def test_unknown_protocol_is_rejected(self):
+        with self.assertRaises(ValueError):
+            run_championship(rounds=1, levels=self.LEVELS, protocol="v3")
+
+    def test_unknown_level_is_rejected(self):
+        with self.assertRaises(ValueError):
+            run_championship(rounds=1, levels=("moyen", "inconnu"))
+
+
+class CliTests(unittest.TestCase):
+    def test_main_v2_writes_json_with_protocol_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "resultats.json"
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                main(
+                    [
+                        "--protocol",
+                        "v2",
+                        "--levels",
+                        "facile,moyen",
+                        "--rounds",
+                        "1",
+                        "--seed",
+                        "3",
+                        "--json",
+                        str(path),
+                    ]
+                )
+            report = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(report["protocol"]["version"], 2)
+        self.assertEqual(report["protocol"]["levels"], ["facile", "moyen"])
+        self.assertEqual(len(report["duels"][0]["games"]), 2)
+        self.assertIn("Moyen", out.getvalue())
+
+    def test_main_rejects_unknown_level_with_parser_error(self):
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(["--levels", "facile,mystere", "--rounds", "1"])
 
 
 if __name__ == "__main__":
