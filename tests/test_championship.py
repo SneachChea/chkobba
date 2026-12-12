@@ -295,7 +295,7 @@ class ExtremeWitnessTests(unittest.TestCase):
         self.assertIn(duel["games"][0]["winner"], ("extrême", "moyen"))
         self.assertIn("extrême", report["timings"])
 
-    def test_extreme_witness_duel_matches_difficile(self):
+    def test_extreme_witness_duel_keeps_seeds_but_diverges(self):
         duels = {}
         for pair in (("difficile", "moyen"), ("extrême", "moyen")):
             report = run_championship(
@@ -305,15 +305,9 @@ class ExtremeWitnessTests(unittest.TestCase):
         difficult = duels[("difficile", "moyen")]["games"]
         extreme = duels[("extrême", "moyen")]["games"]
         for extreme_game, difficult_game in zip(extreme, difficult):
-            # « winner » nomme le niveau : l'identité se juge au siège gagnant.
-            seat_of_winner = lambda game: game["levels"].index(game["winner"])
             self.assertEqual(extreme_game["seed"], difficult_game["seed"])
-            self.assertEqual(extreme_game["scores"], difficult_game["scores"])
-            self.assertEqual(extreme_game["rounds"], difficult_game["rounds"])
-            self.assertEqual(
-                seat_of_winner(extreme_game), seat_of_winner(difficult_game)
-            )
         # Partie complète figée avant extraction (§3.1) : série 30, paire 0.
+        # Difficile garde ses traces, Extrême diverge par ses objectifs.
         self.assertEqual(
             [game["winner"] for game in difficult], ["moyen", "difficile"]
         )
@@ -321,6 +315,13 @@ class ExtremeWitnessTests(unittest.TestCase):
             [game["scores"] for game in difficult], [[20, 22], [6, 24]]
         )
         self.assertEqual([len(game["rounds"]) for game in difficult], [7, 6])
+        self.assertEqual(
+            [game["winner"] for game in extreme], ["moyen", "extrême"]
+        )
+        self.assertEqual(
+            [game["scores"] for game in extreme], [[20, 21], [15, 21]]
+        )
+        self.assertEqual([len(game["rounds"]) for game in extreme], [8, 7])
 
     def test_extreme_moves_diverge_from_the_frozen_difficile_traces(self):
         seed = v2_seed(self.SERIES, 0)
@@ -344,13 +345,19 @@ class ExtremeWitnessTests(unittest.TestCase):
         )
         self.assertEqual(len(traces[("moyen", "difficile")][1]), 216)
         self.assertEqual(len(traces[("difficile", "moyen")][1]), 252)
-        # §3.2 : le levier défense tranche des quasi-égalités. Au siège 0
-        # d'Extrême, huit coups diffèrent de Difficile — le premier au
-        # coup 129 — et la partie retombe sur la même issue.
+        # §3.2 objectifs : les deux traces d'Extrême sont re-figées ; la
+        # politique de rollout diverge tôt et souvent de Difficile.
         self.assertEqual(
-            traces[("extrême", "moyen")][2].scores,
-            traces[("difficile", "moyen")][2].scores,
+            self._trace_digest(traces[("moyen", "extrême")]),
+            "36ef3c27293c5a95",
         )
+        self.assertEqual(
+            self._trace_digest(traces[("extrême", "moyen")]),
+            "8ecd6833ed7fb532",
+        )
+        self.assertEqual(len(traces[("moyen", "extrême")][1]), 252)
+        self.assertEqual(len(traces[("extrême", "moyen")][1]), 288)
+        self.assertEqual(traces[("extrême", "moyen")][2].scores, [20, 21])
         diffs = [
             index
             for index, (extreme_move, difficult_move) in enumerate(
@@ -361,8 +368,8 @@ class ExtremeWitnessTests(unittest.TestCase):
             )
             if extreme_move != difficult_move
         ]
-        self.assertEqual(diffs[:1], [129])
-        self.assertEqual(len(diffs), 8)
+        self.assertEqual(diffs[:1], [6])
+        self.assertEqual(len(diffs), 140)
 
     def test_bench_accepts_levels_registered_at_runtime(self):
         # Les scripts témoin inscrivent leurs variantes dans LEVELS après
