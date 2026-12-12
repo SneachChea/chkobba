@@ -4,11 +4,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import platform
+import subprocess
 import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from .ai import LEVELS, make_ai
+from .ai import LEVELS, _legal_moves, make_ai
 from .engine import Game
 
 START_RATING = 1500.0
@@ -29,28 +31,152 @@ def v2_seed(series: int, index: int) -> int:
     return series * _V2_INDEX_SPAN + index
 
 
-def play_game(level0: str, level1: str, seed: int) -> dict:
-    """Joue une partie complète et retourne son résultat."""
+CATEGORIES = ("carta", "dinari", "barmila", "saba")
+
+
+def _round_record(game: Game, starter: int, cut_kept: bool) -> dict:
+    """Copie JSON-safe du résultat d'une manche, telle que l'arbitre l'a calculée."""
+    result = game.round_result
+    return {
+        "starter": starter,
+        "cut_kept": cut_kept,
+        "final_points": dict(result.final_points),
+        "chkobbas": list(result.chkobba_counts),
+        "points": list(result.points),
+        "totals": list(result.totals),
+    }
+
+
+def round_point_components(round_entry: dict) -> dict[str, int]:
+    """Décomposition signée (siège 0 moins siège 1) des points d'une manche."""
+    leaders = round_entry["final_points"]
+    parts = {
+        category: 0 if leaders[category] is None else 1 if leaders[category] == 0 else -1
+        for category in CATEGORIES
+    }
+    parts["chkobba"] = round_entry["chkobbas"][0] - round_entry["chkobbas"][1]
+    return parts
+
+
+def _percentile(sorted_values: list[float], fraction: float) -> float:
+    """Percentile par rang le plus proche (méthode la plus simple à relire)."""
+    rank = max(1, math.ceil(fraction * len(sorted_values)))
+    return sorted_values[rank - 1]
+
+
+def _timing_summary(sorted_ms: list[float]) -> dict:
+    return {
+        "median_ms": _percentile(sorted_ms, 0.5),
+        "p95_ms": _percentile(sorted_ms, 0.95),
+        "max_ms": sorted_ms[-1],
+    }
+
+
+def timing_stats(entries: list) -> dict:
+    """Temps de décision par niveau : médiane, p95 et max, coups forcés isolés."""
+    stats: dict[str, dict] = {}
+    by_level: dict[str, list] = {}
+    for level, deal, seconds, forced in entries:
+        by_level.setdefault(level, []).append((deal, seconds * 1000.0, forced))
+    for level, rows in by_level.items():
+        values = sorted(seconds for _, seconds, _ in rows)
+        free = sorted(seconds for _, seconds, forced in rows if not forced)
+        by_deal = {}
+        for deal in sorted({deal for deal, _, _ in rows}):
+            deal_values = sorted(
+                seconds for d, seconds, _ in rows if d == deal
+            )
+            by_deal[str(deal)] = {"moves": len(deal_values), **_timing_summary(deal_values)}
+        stats[level] = {
+            "moves": len(rows),
+            "forced_moves": len(rows) - len(free),
+            **_timing_summary(values),
+            "non_forced": {"moves": len(free), **_timing_summary(free)} if free else None,
+            "by_deal": by_deal,
+        }
+    return stats
+
+
+def _environment() -> dict:
+    """Révision du moteur et exécutable, pour archiver un benchmark."""
+    try:
+        revision = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        revision = "inconnue"
+    return {
+        "revision": revision,
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+    }
+
+
+def _ai_parameters(levels: Sequence[str]) -> dict:
+    """Classe et budget de simulation de chaque niveau engagé."""
+    parameters = {}
+    for level in levels:
+        entry = {"class": LEVELS[level.lower()].__name__}
+        simulations = getattr(LEVELS[level.lower()], "SIMULATIONS", None)
+        if simulations is not None:
+            entry["simulations"] = simulations
+        parameters[level] = entry
+    return parameters
+
+
+def play_game(
+    level0: str,
+    level1: str,
+    seed: int,
+    timings: list | None = None,
+) -> dict:
+    """Joue une partie complète et retourne son résultat.
+
+    `timings` reçoit (niveau, donne, secondes, coup_forcé) pour chaque coup ;
+    il ne fait pas partie de l'enregistrement, qui reste reproductible.
+    """
     game = Game(seed)
     # Trois flux distincts : le mélange, puis chaque siège.
     ais = [
         make_ai(level0, seed=seed + 1_000_003),
         make_ai(level1, seed=seed + 2_000_006),
     ]
+    levels = (level0, level1)
+    rounds: list[dict] = []
     while game.phase != "game_over":
         if game.phase == "round_over":
             game.new_round()
-        while not game.choose_cut(ais[game.starter].keep_cut(game.cut_card)):
-            pass
+        starter = game.starter
+        while True:
+            cut_kept = ais[starter].keep_cut(game.cut_card)
+            if game.choose_cut(cut_kept):
+                break
         while game.phase == "playing":
             player = game.turn
+            started = time.perf_counter()
             card, capture = ais[player].choose(game, player)
+            elapsed = time.perf_counter() - started
+            if timings is not None:
+                timings.append(
+                    (
+                        levels[player],
+                        game.deal_index,
+                        elapsed,
+                        len(_legal_moves(game, player)) == 1,
+                    )
+                )
             game.play(player, card, capture)
+        rounds.append(_round_record(game, starter, cut_kept))
     return {
         "seed": seed,
         "levels": [level0, level1],
         "scores": list(game.scores),
         "winner": [level0, level1][game.round_result.winner],
+        "rounds": rounds,
     }
 
 
@@ -205,9 +331,13 @@ def run_championship(
     flat = schedule_v2(levels, rounds, start, seed)
     step = 2 * rounds
     duels = []
+    timings: list = []
     for first, second in _pairs(levels):
         block, flat = flat[:step], flat[step:]
-        games = [play_game(level0, level1, game_seed) for level0, level1, game_seed in block]
+        games = [
+            play_game(level0, level1, game_seed, timings)
+            for level0, level1, game_seed in block
+        ]
         duels.append(
             {
                 "levels": [first, second],
@@ -231,8 +361,11 @@ def run_championship(
             "start": start,
             "elo": {"center": START_RATING, "prior_sigma": PRIOR_SIGMA},
         },
+        "environment": _environment(),
+        "ai": _ai_parameters(levels),
         "duels": duels,
         "ratings": fit_elo(levels, results),
+        "timings": timing_stats(timings),
     }
 
 

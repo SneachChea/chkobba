@@ -13,12 +13,14 @@ from chkobba.championship import (
     format_report,
     main,
     play_game,
+    round_point_components,
     run_championship,
     schedule,
     schedule_v2,
     v2_seed,
+    _ai_parameters,
 )
-from chkobba.engine import TARGET_SCORE
+from chkobba.engine import TARGET_SCORE, Game
 
 
 class PlayGameTests(unittest.TestCase):
@@ -263,6 +265,96 @@ class CliTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             with contextlib.redirect_stdout(io.StringIO()):
                 main(["--levels", "facile,mystere", "--rounds", "1"])
+
+
+class RoundRecordTests(unittest.TestCase):
+    def test_round_records_recompose_the_round_points(self):
+        record = play_game("facile", "moyen", seed=4)
+        previous = [0, 0]
+        for entry in record["rounds"]:
+            parts = round_point_components(entry)
+            self.assertEqual(
+                entry["points"][0] - entry["points"][1], sum(parts.values())
+            )
+            self.assertEqual(
+                entry["totals"], [p + q for p, q in zip(previous, entry["points"])]
+            )
+            self.assertIn(entry["starter"], (0, 1))
+            self.assertIsInstance(entry["cut_kept"], bool)
+            previous = entry["totals"]
+        self.assertEqual(record["scores"], previous)
+        self.assertGreaterEqual(len(record["rounds"]), 1)
+
+    def test_tied_categories_score_zero(self):
+        entry = {
+            "starter": 0,
+            "cut_kept": True,
+            "final_points": {"carta": None, "dinari": 0, "barmila": None, "saba": 1},
+            "chkobbas": [0, 1],
+            "points": [1, 2],
+            "totals": [1, 2],
+        }
+        parts = round_point_components(entry)
+        self.assertEqual(parts["carta"], 0)
+        self.assertEqual(parts["barmila"], 0)
+        self.assertEqual(parts["dinari"], 1)
+        self.assertEqual(parts["saba"], -1)
+        self.assertEqual(parts["chkobba"], -1)
+        self.assertEqual(sum(parts.values()), -1)
+
+    def test_cut_refusal_still_completes_and_records(self):
+        seed = None
+        for candidate in range(500):
+            game = Game(candidate)
+            keep = game.cut_card.rank >= 7  # politique de coupe de ChkobbaAI
+            if not game.choose_cut(keep):
+                seed = candidate
+                break
+        self.assertIsNotNone(seed, "aucune coupe refusée trouvée")
+        record = play_game("moyen", "facile", seed)
+        self.assertIn(record["winner"], ("moyen", "facile"))
+        first = record["rounds"][0]
+        self.assertEqual(first["starter"], 0)
+        self.assertIsInstance(first["cut_kept"], bool)
+
+
+class TimingTests(unittest.TestCase):
+    def test_timings_summarize_decisions_per_level(self):
+        report = run_championship(
+            rounds=1, seed=13, levels=("facile", "moyen"), protocol="v2"
+        )
+        timings = report["timings"]
+        self.assertEqual(set(timings), {"facile", "moyen"})
+        for level in ("facile", "moyen"):
+            summary = timings[level]
+            self.assertGreater(summary["moves"], 0)
+            self.assertGreaterEqual(summary["p95_ms"], summary["median_ms"])
+            self.assertGreaterEqual(summary["max_ms"], summary["p95_ms"])
+            self.assertLessEqual(summary["forced_moves"], summary["moves"])
+            for deal, per_deal in summary["by_deal"].items():
+                self.assertGreater(per_deal["moves"], 0)
+                self.assertGreaterEqual(per_deal["max_ms"], per_deal["median_ms"])
+        # Le chronométrage vit à part : les parties restent reproductibles.
+        self.assertNotIn("timings", report["duels"][0]["games"][0])
+
+    def test_ai_parameters_list_the_simulation_budget(self):
+        parameters = _ai_parameters(("facile", "moyen", "difficile"))
+        self.assertEqual(parameters["facile"]["class"], "EasyAI")
+        self.assertEqual(parameters["moyen"]["class"], "ChkobbaAI")
+        self.assertEqual(parameters["difficile"]["simulations"], 16)
+        self.assertNotIn("simulations", parameters["facile"])
+
+    def test_v2_report_carries_environment_and_regenerates_from_json(self):
+        report = run_championship(
+            rounds=1, seed=13, levels=("facile", "moyen"), protocol="v2"
+        )
+        environment = report["environment"]
+        self.assertIn("revision", environment)
+        self.assertIn("python", environment)
+        self.assertIn("platform", environment)
+        self.assertEqual(report["ai"]["facile"]["class"], "EasyAI")
+        reloaded = json.loads(json.dumps(report))
+        self.assertEqual(format_report(reloaded), format_report(report))
 
 
 if __name__ == "__main__":
