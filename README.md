@@ -65,7 +65,8 @@ Le niveau se choisit dans l'en-tête ; **Moyen** est le niveau par défaut.
 - **Moyen** : note chaque coup avec la valeur des cartes visibles (7♦, 7,
   carreaux, 6) et les chkobbas.
 - **Difficile** : échantillonne les cartes non vues et simule la fin de la
-  manche avec l'IA moyenne pour choisir le coup le plus rentable.
+  manche avec l'IA moyenne pour choisir le coup le plus rentable. À la dernière
+  donne, la main adverse est déductible : le coup est choisi par minimax exact.
 
 Les trois niveaux choisissent aussi de garder ou poser la carte de coupe.
 

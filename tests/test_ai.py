@@ -1,6 +1,7 @@
+import random
 import unittest
 
-from chkobba.ai import ChkobbaAI, EasyAI, HardAI, make_ai
+from chkobba.ai import ChkobbaAI, EasyAI, HardAI, _legal_moves, make_ai
 from chkobba.engine import RANKS, SUITS, Card, Game
 
 
@@ -18,6 +19,20 @@ class HiddenCards(list):
 
     def __deepcopy__(self, memo):
         raise AssertionError("cartes cachées copiées")
+
+
+def _medium_endgame(seed: int) -> Game:
+    """Joue la manche avec l'IA moyenne jusqu'à la dernière donne."""
+    game = Game(seed=seed)
+    ai = ChkobbaAI(seed=seed)
+    while game.phase == "cut":
+        if not game.choose_cut(ai.keep_cut(game.cut_card)):
+            continue
+    while game.phase == "playing" and game.deck:
+        player = game.turn
+        card, capture = ai.choose(game, player)
+        game.play(player, card, capture)
+    return game
 
 
 class AITests(unittest.TestCase):
@@ -170,6 +185,40 @@ class AITests(unittest.TestCase):
         finally:
             HardAI.SIMULATIONS = old
         self.assertEqual(first, second)
+
+    def test_hard_ai_solves_endgame_instead_of_sampling(self):
+        game = _medium_endgame(13)
+        self.assertEqual(game.deck, [])
+        game.hands[1] = HiddenCards(game.hands[1])
+        # Fin de manche entièrement déductible : le minimax préfère poser 3♥.
+        self.assertEqual(HardAI(seed=0).choose(game, 0), (Card(3, "♥"), ()))
+
+    def test_hard_ai_minimizes_opponent_replies(self):
+        game = _medium_endgame(9)
+        self.assertEqual(game.deck, [])
+        self.assertEqual(HardAI(seed=0).choose(game, 0), (Card(7, "♦"), ()))
+
+    def test_hard_ai_prefers_game_win_at_21(self):
+        game = Game(seed=203)
+        rng = random.Random(203)
+        medium = ChkobbaAI(seed=203)
+        for round_index in range(2):
+            if round_index:
+                game.new_round()
+            while not game.choose_cut(medium.keep_cut(game.cut_card)):
+                pass
+            while game.phase == "playing" and (round_index == 0 or game.deck):
+                player = game.turn
+                game.play(player, *rng.choice(_legal_moves(game, player)))
+
+        self.assertEqual(game.turn, 1)
+        self.assertEqual(game.deal_index, 6)
+        self.assertEqual(game.deck, [])
+        game.scores = [0, 20]
+        self.assertEqual(
+            HardAI(seed=0).choose(game, 1),
+            (Card(10, "♠"), (Card(9, "♦"), Card(1, "♠"))),
+        )
 
     def test_hard_ai_does_not_read_hidden_cards(self):
         full = [Card(rank, suit) for suit in SUITS for rank in RANKS]

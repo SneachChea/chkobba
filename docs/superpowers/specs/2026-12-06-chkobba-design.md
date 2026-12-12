@@ -66,7 +66,9 @@ pioche. Les trois partagent la même liste de coups légaux.
 - **Difficile** : elle déduit les cartes non vues (paquet complet moins sa main,
   la table et les prises), en échantillonne 16 répartitions possibles entre la
   main adverse et la pioche, puis simule la fin de la manche avec l'IA moyenne.
-  Elle choisit le coup dont l'écart de points moyen est le meilleur.
+  Elle choisit le coup dont l'écart de points moyen est le meilleur. À la
+  dernière donne, la pioche est vide et la main adverse est entièrement
+  déductible : elle joue alors un minimax exact sur la fin de manche.
 
 Les trois niveaux décident aussi de garder ou poser la carte de coupe.
 
@@ -87,8 +89,8 @@ Fenêtre Tkinter en français :
 ## Non-objectifs
 
 - Parties à 3 ou 4 joueurs, équipes, en ligne.
-- IA parfaite ou recherche exhaustive ; l'IA difficile reste une heuristique
-  par simulation.
+- IA parfaite ou recherche exhaustive sur la partie entière ; l'IA difficile
+  reste une heuristique par simulation, sauf minimax exact à la dernière donne.
 - Sauvegarde des parties, animations, sons.
 
 ## Vérification

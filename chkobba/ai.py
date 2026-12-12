@@ -1,6 +1,7 @@
 """IA de Chkobba à trois niveaux, sans accès aux cartes cachées."""
 from __future__ import annotations
 
+import copy
 import random
 
 from .engine import RANKS, SUITS, Card, Game
@@ -151,6 +152,48 @@ def _simulation_game(
     return sim
 
 
+def _solve_endgame(
+    game: Game,
+    player: int,
+    opponent_hand: list[Card],
+    moves: list[tuple[Card, tuple[Card, ...]]],
+) -> tuple[Card, tuple[Card, ...]]:
+    """Minimax exact : la main adverse est entièrement déductible."""
+    opponent = 1 - player
+
+    def clone(state: Game) -> Game:
+        """Copie seulement les listes que Game.play modifie."""
+        result = copy.copy(state)
+        result.hands = [list(hand) for hand in state.hands]
+        result.table = list(state.table)
+        result.captured = [list(cards) for cards in state.captured]
+        result.chkobbas = list(state.chkobbas)
+        result.chkobba_cards = [list(cards) for cards in state.chkobba_cards]
+        result.scores = list(state.scores)
+        return result
+
+    def score_after(
+        state: Game, move: tuple[Card, tuple[Card, ...]]
+    ) -> tuple[int, int]:
+        child = clone(state)
+        child.play(child.turn, *move)
+        return evaluate(child)
+
+    def evaluate(state: Game) -> tuple[int, int]:
+        result = state.round_result
+        if result is not None:
+            # Gagner la partie passe avant le plus gros écart de manche.
+            outcome = int(result.winner == player) - int(result.winner == opponent)
+            return outcome, result.points[player] - result.points[opponent]
+        choose = max if state.turn == player else min
+        return choose(
+            score_after(state, move) for move in _legal_moves(state, state.turn)
+        )
+
+    root = _simulation_game(game, player, opponent_hand, [])
+    return max(moves, key=lambda move: score_after(root, move))
+
+
 class HardAI:
     """Niveau difficile : simule la manche à partir des cartes non vues."""
 
@@ -178,6 +221,8 @@ class HardAI:
         unseen = self._unseen_cards(game, player)
         if len(unseen) != opponent_count + deck_count:
             return ChkobbaAI(self.rng.randrange(2**32)).choose(game, player)
+        if deck_count == 0:
+            return _solve_endgame(game, player, unseen, moves)
 
         samples = []
         for _ in range(self.SIMULATIONS):
