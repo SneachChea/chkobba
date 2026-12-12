@@ -152,13 +152,13 @@ def _simulation_game(
     return sim
 
 
-def _solve_endgame(
+def _endgame_values(
     game: Game,
     player: int,
     opponent_hand: list[Card],
     moves: list[tuple[Card, tuple[Card, ...]]],
-) -> tuple[Card, tuple[Card, ...]]:
-    """Minimax exact : la main adverse est entièrement déductible."""
+) -> dict[tuple[Card, tuple[Card, ...]], tuple[int, int]]:
+    """Valeur exacte (issue, écart de manche) de chaque coup en fin de manche."""
     opponent = 1 - player
 
     def clone(state: Game) -> Game:
@@ -172,13 +172,6 @@ def _solve_endgame(
         result.scores = list(state.scores)
         return result
 
-    def score_after(
-        state: Game, move: tuple[Card, tuple[Card, ...]]
-    ) -> tuple[int, int]:
-        child = clone(state)
-        child.play(child.turn, *move)
-        return evaluate(child)
-
     def evaluate(state: Game) -> tuple[int, int]:
         result = state.round_result
         if result is not None:
@@ -190,8 +183,26 @@ def _solve_endgame(
             score_after(state, move) for move in _legal_moves(state, state.turn)
         )
 
+    def score_after(
+        state: Game, move: tuple[Card, tuple[Card, ...]]
+    ) -> tuple[int, int]:
+        child = clone(state)
+        child.play(child.turn, *move)
+        return evaluate(child)
+
     root = _simulation_game(game, player, opponent_hand, [])
-    return max(moves, key=lambda move: score_after(root, move))
+    return {move: score_after(root, move) for move in moves}
+
+
+def _solve_endgame(
+    game: Game,
+    player: int,
+    opponent_hand: list[Card],
+    moves: list[tuple[Card, tuple[Card, ...]]],
+) -> tuple[Card, tuple[Card, ...]]:
+    """Minimax exact : la main adverse est entièrement déductible."""
+    values = _endgame_values(game, player, opponent_hand, moves)
+    return max(moves, key=values.__getitem__)
 
 
 class HardAI:
