@@ -74,16 +74,27 @@ Les trois niveaux choisissent aussi de garder ou poser la carte de coupe.
 
 Un championnat reproductible fait s’affronter les trois niveaux sur des parties
 complètes et publie un classement Elo (moyenne 1500, prior gaussien de 400
-points pour garder des cotes finies). Par défaut : 10 allers-retours par duel,
-soit 60 parties, graine 0.
+points pour garder des cotes finies). Deux protocoles coexistent :
+
+- **v1 (défaut)** : le calendrier historique, pour rejouer les anciens
+  résultats. 10 allers-retours par duel, soit 60 parties, graine 0.
+- **v2** : chaque duel joue les mêmes paires d’indices d’une série
+  (`--seed`). Les graines ne dépendent que de (série, indice) : ajouter un
+  niveau, changer le volume ou découper en tranches (`--start`) ne change
+  aucune partie. Le rapport décompose l’écart de points par catégorie
+  (kārṭa, dīnārī, barmīla, sabʿa l-ḥayya, chkobbas), donne des intervalles
+  à 95 % par rééchantillonnage de paires entières et mesure le temps de
+  réflexion par niveau.
 
 ```bash
-uv run chkobba-bench                  # rapport et durée
-uv run chkobba-bench --rounds 30      # plus de parties
+uv run chkobba-bench                              # protocole v1, rapport et durée
+uv run chkobba-bench --protocol v2 --rounds 100 --seed 20
+uv run chkobba-bench --protocol v2 --levels moyen,difficile --rounds 50 --start 100
 uv run chkobba-bench --json resultats.json
+uv run chkobba-bench --compare courant.json temoin.json   # comparaison appariée
 ```
 
-Sans uv : `python3 -m chkobba.championship --seed 0`.
+Sans uv : `python3 -m chkobba.championship --protocol v2 --seed 20`.
 
 ## Les règles
 

@@ -5,6 +5,7 @@ import argparse
 import json
 import math
 import platform
+import random
 import subprocess
 import time
 from collections.abc import Sequence
@@ -126,6 +127,152 @@ def _ai_parameters(levels: Sequence[str]) -> dict:
             entry["simulations"] = simulations
         parameters[level] = entry
     return parameters
+
+
+def bootstrap_mean_ci(
+    values: Sequence[float],
+    draws: int = 10_000,
+    seed: int = 0,
+    alpha: float = 0.05,
+) -> tuple[float, float]:
+    """Intervalle bootstrap à 95 % de la moyenne, tirages avec remise."""
+    if not values:
+        raise ValueError("aucune valeur à rééchantillonner")
+    rng = random.Random(seed)
+    size = len(values)
+    means = []
+    for _ in range(draws):
+        total = 0.0
+        for _ in range(size):
+            total += values[rng.randrange(size)]
+        means.append(total / size)
+    means.sort()
+    low = means[max(0, math.ceil(alpha / 2 * draws) - 1)]
+    high = means[min(draws - 1, math.ceil((1 - alpha / 2) * draws) - 1)]
+    return low, high
+
+
+def duel_stats(duel: dict) -> dict:
+    """Bilan d'un duel : victoires, sièges, points décomposés et chkobbas.
+
+    Tout est signé du point de vue du premier niveau du duel ; les deux
+    sièges d'une même paire partagent le même monde (même graine).
+    """
+    first, second = duel["levels"]
+    games = duel["games"]
+    wins = {first: 0, second: 0}
+    seats = {first: {0: 0, 1: 0}, second: {0: 0, 1: 0}}
+    made = {first: 0, second: 0}
+    pair_wins: list[float] = []
+    rounds_total = 0
+    parts_total = dict.fromkeys((*CATEGORIES, "chkobba"), 0)
+
+    for pair_index in range(len(games) // 2):
+        pair_score = 0.0
+        for seat in (0, 1):
+            game = games[2 * pair_index + seat]
+            winner = game["winner"]
+            wins[winner] += 1
+            seat_of_first = 0 if game["levels"][0] == first else 1
+            seats[winner][seat_of_first] += 1
+            if winner == first:
+                pair_score += 1
+            rounds_total += len(game["rounds"])
+            for entry in game["rounds"]:
+                parts = round_point_components(entry)
+                sign = 1 if game["levels"][0] == first else -1
+                for key, value in parts.items():
+                    parts_total[key] += sign * value
+                made[first] += entry["chkobbas"][seat_of_first]
+                made[second] += entry["chkobbas"][1 - seat_of_first]
+        pair_wins.append(pair_score / 2)
+
+    low, high = bootstrap_mean_ci(pair_wins)
+    games_count = len(games)
+    diff = {
+        key: value / rounds_total for key, value in parts_total.items()
+    }
+    diff["total"] = sum(diff.values())
+    return {
+        "levels": [first, second],
+        "games": games_count,
+        "rounds": rounds_total,
+        "wins": wins,
+        "win_rate": {
+            first: wins[first] / games_count,
+            second: wins[second] / games_count,
+        },
+        "ci95": {first: [low, high], second: [1 - high, 1 - low]},
+        "seats": seats,
+        "rounds_per_game": rounds_total / games_count,
+        "point_diff_per_round": diff,
+        "chkobba_made_per_game": {
+            first: made[first] / games_count,
+            second: made[second] / games_count,
+        },
+    }
+
+
+def compare_duels(
+    duel_a: dict,
+    duel_b: dict,
+    draws: int = 10_000,
+    seed: int = 0,
+) -> dict:
+    """Comparaison appariée de deux variantes face au même adversaire.
+
+    Les duels doivent partager série, départ, volume et graines ; seul le
+    niveau de la variante diffère, au même siège face au même adversaire.
+    """
+    for key in ("series", "start", "rounds"):
+        if duel_a.get(key) != duel_b.get(key):
+            raise ValueError(f"les duels n'ont pas le même {key} : non appariés")
+    if len(duel_a["games"]) != len(duel_b["games"]):
+        raise ValueError("les duels n'ont pas le même nombre de parties")
+    common = [level for level in duel_a["levels"] if level in duel_b["levels"]]
+    if len(common) != 1:
+        raise ValueError("exactement un niveau (la variante) doit différer")
+    opponent = common[0]
+    slot_a = duel_a["levels"].index(opponent)
+    slot_b = duel_b["levels"].index(opponent)
+    if slot_a != slot_b:
+        raise ValueError("l'adversaire doit occuper le même siège dans les deux duels")
+    variant_a = duel_a["levels"][1 - slot_a]
+    variant_b = duel_b["levels"][1 - slot_b]
+    if variant_a == variant_b:
+        raise ValueError("les deux duels opposent les mêmes niveaux")
+
+    diffs: list[float] = []
+    wins_a = wins_b = 0
+    for index in range(len(duel_a["games"]) // 2):
+        pair_score = 0.0
+        for seat in (0, 1):
+            game_a = duel_a["games"][2 * index + seat]
+            game_b = duel_b["games"][2 * index + seat]
+            if game_a["seed"] != game_b["seed"]:
+                raise ValueError(
+                    f"les duels ne partagent pas la graine de l'indice {index}"
+                )
+            if game_a["winner"] == variant_a:
+                pair_score += 1
+                wins_a += 1
+            if game_b["winner"] == variant_b:
+                pair_score -= 1
+                wins_b += 1
+        diffs.append(pair_score / 2)
+
+    pairs = len(diffs)
+    games_count = 2 * pairs
+    low, high = bootstrap_mean_ci(diffs, draws=draws, seed=seed)
+    return {
+        "opponent": opponent,
+        "variants": [variant_a, variant_b],
+        "pairs": pairs,
+        "win_rate": {variant_a: wins_a / games_count, variant_b: wins_b / games_count},
+        "mean_diff_per_game": sum(diffs) / pairs,
+        "ci95": [low, high],
+        "disagreeing_pairs": sum(1 for value in diffs if value != 0),
+    }
 
 
 def play_game(
@@ -413,14 +560,15 @@ def format_report(report: dict) -> str:
 
 
 def _format_v2_report(report: dict) -> str:
-    """Rapport v2 : Elo résumé et bilan de chaque duel (stats détaillées en §1.3)."""
+    """Rapport v2 : Elo résumé, bilan détaillé de chaque duel, temps de décision."""
     protocol = report["protocol"]
     levels = tuple(protocol["levels"])
     ratings = report["ratings"]
+    duels = report["duels"]
     wins = dict.fromkeys(levels, 0)
     losses = dict.fromkeys(levels, 0)
     games_count = 0
-    for duel in report["duels"]:
+    for duel in duels:
         for game in duel["games"]:
             winner = game["winner"]
             loser = (
@@ -445,14 +593,110 @@ def _format_v2_report(report: dict) -> str:
         )
 
     lines.extend(("", "Duels"))
-    for duel in report["duels"]:
-        first, second = duel["levels"]
-        first_wins = sum(1 for game in duel["games"] if game["winner"] == first)
+    for duel in duels:
+        stats = duel_stats(duel)
+        first, second = stats["levels"]
         lines.append(
             f"{first.capitalize()} — {second.capitalize()} : "
-            f"{first_wins}–{len(duel['games']) - first_wins}"
+            f"{stats['games']} parties"
         )
+        rates = " · ".join(
+            f"{level} {100 * stats['win_rate'][level]:.1f} % "
+            f"[{100 * stats['ci95'][level][0]:.1f}–{100 * stats['ci95'][level][1]:.1f}]"
+            for level in (first, second)
+        )
+        lines.append(f"  victoires : {rates}")
+        seats_first = stats["seats"][first]
+        seats_second = stats["seats"][second]
+        lines.append(
+            f"  sièges : {first} {seats_first[0]} V en siège 0 / {seats_first[1]} en siège 1"
+            f" · {second} {seats_second[0]} / {seats_second[1]}"
+        )
+        diff = stats["point_diff_per_round"]
+        lines.append(
+            f"  écart moyen de points par manche ({first} − {second}) : "
+            f"{diff['total']:+.2f}"
+        )
+        lines.append(
+            "    "
+            + " · ".join(
+                f"{key} {value:+.2f}"
+                for key, value in diff.items()
+                if key != "total"
+            )
+        )
+        made = stats["chkobba_made_per_game"]
+        lines.append(
+            f"  chkobbas par partie : {first} {made[first]:.1f} · "
+            f"{second} {made[second]:.1f}"
+        )
+        lines.append(f"  manches par partie : {stats['rounds_per_game']:.1f}")
+        lines.append("")
+
+    timings = report.get("timings")
+    if timings:
+        lines.append("Temps de décision (ms) — coups non forcés")
+        lines.append(f"{'niveau':<12} {'coups':>6} {'médiane':>8} {'p95':>7} {'max':>7}")
+        for level in levels:
+            summary = timings.get(level)
+            if not summary:
+                continue
+            # Repli sur l'ensemble des coups si aucun coup libre n'a été joué.
+            free = summary["non_forced"] or summary
+            lines.append(
+                f"{level:<12} {free['moves']:>6} {free['median_ms']:>8.1f} "
+                f"{free['p95_ms']:>7.1f} {free['max_ms']:>7.1f}"
+            )
+        lines.append("")
     return "\n".join(lines)
+
+
+def _format_comparison(comparison: dict) -> str:
+    """Bloc lisible d'une comparaison appariée entre deux variantes."""
+    variant_a, variant_b = comparison["variants"]
+    low, high = comparison["ci95"]
+    established = low > 0 or high < 0
+    return "\n".join(
+        [
+            f"Comparaison appariée — adversaire : {comparison['opponent'].capitalize()}",
+            f"{variant_a} contre {variant_b} : {comparison['pairs']} paires "
+            f"({2 * comparison['pairs']} parties)",
+            f"  victoires : {variant_a} "
+            f"{100 * comparison['win_rate'][variant_a]:.1f} % · {variant_b} "
+            f"{100 * comparison['win_rate'][variant_b]:.1f} %",
+            f"  écart de taux de victoire par partie : "
+            f"{100 * comparison['mean_diff_per_game']:+.1f} pts "
+            f"([{100 * low:+.1f}, {100 * high:+.1f}] à 95 %)",
+            f"  paires divergentes : {comparison['disagreeing_pairs']}/{comparison['pairs']}",
+            "  gain établi" if established else "  gain non établi (l'intervalle contient 0)",
+        ]
+    )
+
+
+def _run_compare(paths: tuple[Path, Path]) -> None:
+    """Compare les duels appariés de deux rapports JSON v2."""
+    reports = []
+    for path in paths:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if report.get("protocol", {}).get("version") != 2:
+            raise SystemExit(
+                f"{path} : seuls les rapports du protocole v2 peuvent être comparés"
+            )
+        reports.append(report)
+    comparisons = []
+    for duel_a in reports[0].get("duels", []):
+        for duel_b in reports[1].get("duels", []):
+            try:
+                comparisons.append(compare_duels(duel_a, duel_b))
+            except ValueError:
+                continue
+    if not comparisons:
+        raise SystemExit(
+            "aucun duel apparié entre ces rapports "
+            "(série, départ, volume ou adversaire distincts)"
+        )
+    for comparison in comparisons:
+        print(_format_comparison(comparison))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -493,7 +737,17 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="écrit le protocole et les résultats dans ce fichier JSON",
     )
+    parser.add_argument(
+        "--compare",
+        nargs=2,
+        type=Path,
+        metavar=("RAPPORT_A", "RAPPORT_B"),
+        help="compare les duels appariés de deux rapports JSON v2, sans jouer",
+    )
     args = parser.parse_args(argv)
+    if args.compare:
+        _run_compare(args.compare)
+        return
     levels = (
         [name.strip() for name in args.levels.split(",")] if args.levels else None
     )

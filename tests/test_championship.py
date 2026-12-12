@@ -19,6 +19,9 @@ from chkobba.championship import (
     schedule_v2,
     v2_seed,
     _ai_parameters,
+    bootstrap_mean_ci,
+    compare_duels,
+    duel_stats,
 )
 from chkobba.engine import TARGET_SCORE, Game
 
@@ -355,6 +358,262 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(report["ai"]["facile"]["class"], "EasyAI")
         reloaded = json.loads(json.dumps(report))
         self.assertEqual(format_report(reloaded), format_report(report))
+
+
+def _synthetic_duel(levels, series, start, rounds, game_winners, rounds_by_game=None):
+    """Duel synthétique : game_winners donne le gagnant de chaque partie."""
+    games = []
+    for index in range(len(game_winners) // 2):
+        seed = series * 1_000_000 + start + index
+        for seat in (0, 1):
+            seat_levels = list(levels) if seat == 0 else list(reversed(levels))
+            rounds = rounds_by_game[2 * index + seat] if rounds_by_game else [
+                {
+                    "starter": 0,
+                    "cut_kept": True,
+                    "final_points": {
+                        "carta": 0, "dinari": 1, "barmila": None, "saba": 0,
+                    },
+                    "chkobbas": [1, 0],
+                    "points": [2, 0],
+                    "totals": [2, 0],
+                }
+            ]
+            games.append(
+                {
+                    "seed": seed,
+                    "levels": seat_levels,
+                    "scores": [21, 10],
+                    "winner": game_winners[2 * index + seat],
+                    "rounds": rounds,
+                }
+            )
+    return {
+        "levels": list(levels),
+        "series": series,
+        "start": start,
+        "rounds": rounds,
+        "games": games,
+    }
+
+
+def _variant_duel(variant, series, start, rounds, pair_wins):
+    """Duel (moyen, variante) : pair_wins[i] = victoires de la variante, paire i."""
+    game_winners = []
+    for total in pair_wins:
+        game_winners.extend([variant] * total + ["moyen"] * (2 - total))
+    return _synthetic_duel(["moyen", variant], series, start, rounds, game_winners)
+
+
+class DuelStatsTests(unittest.TestCase):
+    def test_duel_stats_counts_wins_seats_and_rates(self):
+        duel = _synthetic_duel(
+            ["a", "b"], series=5, start=0, rounds=2,
+            game_winners=["a", "b", "a", "a"],
+        )
+        stats = duel_stats(duel)
+        self.assertEqual(stats["games"], 4)
+        self.assertEqual(stats["wins"], {"a": 3, "b": 1})
+        self.assertEqual(stats["win_rate"]["a"], 0.75)
+        self.assertAlmostEqual(sum(stats["win_rate"].values()), 1.0)
+        self.assertEqual(stats["seats"]["a"], {0: 2, 1: 1})
+        self.assertEqual(stats["seats"]["b"], {0: 0, 1: 1})
+        low, high = stats["ci95"]["a"]
+        self.assertLessEqual(low, 0.75)
+        self.assertLessEqual(0.75, high)
+        self.assertLess(low, high)
+        self.assertEqual([stats["ci95"]["b"][0], stats["ci95"]["b"][1]], [1 - high, 1 - low])
+
+    def test_duel_stats_decomposes_point_diff(self):
+        round_a = {
+            "starter": 0, "cut_kept": True,
+            "final_points": {"carta": 0, "dinari": None, "barmila": None, "saba": None},
+            "chkobbas": [1, 0], "points": [2, 0], "totals": [2, 0],
+        }
+        round_b = {
+            "starter": 1, "cut_kept": False,
+            "final_points": {"carta": None, "dinari": None, "barmila": None, "saba": 0},
+            "chkobbas": [0, 0], "points": [1, 0], "totals": [1, 0],
+        }
+        duel = _synthetic_duel(
+            ["a", "b"], series=5, start=0, rounds=1,
+            game_winners=["a", "a"],
+            rounds_by_game=[[round_a], [round_b]],
+        )
+        stats = duel_stats(duel)
+        diff = stats["point_diff_per_round"]
+        self.assertEqual(diff["carta"], 0.5)
+        self.assertEqual(diff["chkobba"], 0.5)
+        self.assertEqual(diff["saba"], -0.5)
+        self.assertEqual(diff["dinari"], 0.0)
+        self.assertEqual(diff["total"], 0.5)
+        self.assertEqual(stats["chkobba_made_per_game"]["a"], 0.5)
+        self.assertEqual(stats["chkobba_made_per_game"]["b"], 0.0)
+        self.assertEqual(stats["rounds_per_game"], 1.0)
+
+    def test_duel_stats_on_a_real_run(self):
+        report = run_championship(
+            rounds=1, seed=17, levels=("facile", "moyen"), protocol="v2"
+        )
+        stats = duel_stats(report["duels"][0])
+        self.assertEqual(stats["games"], 2)
+        self.assertAlmostEqual(sum(stats["win_rate"].values()), 1.0)
+        self.assertGreaterEqual(stats["ci95"]["facile"][0], 0.0)
+        self.assertLessEqual(stats["ci95"]["facile"][1], 1.0)
+        self.assertEqual(
+            set(stats["point_diff_per_round"]),
+            {"carta", "dinari", "barmila", "saba", "chkobba", "total"},
+        )
+
+
+class BootstrapTests(unittest.TestCase):
+    def test_bootstrap_bounds_bracket_the_mean(self):
+        low, high = bootstrap_mean_ci([0.5, 1.0, 0.5, 1.0])
+        self.assertLessEqual(low, 0.75)
+        self.assertLessEqual(0.75, high)
+
+    def test_bootstrap_is_deterministic_for_a_fixed_seed(self):
+        values = [float(value) for value in range(20)]
+        self.assertEqual(
+            bootstrap_mean_ci(values, draws=500, seed=3),
+            bootstrap_mean_ci(values, draws=500, seed=3),
+        )
+
+    def test_bootstrap_of_nothing_is_refused(self):
+        with self.assertRaises(ValueError):
+            bootstrap_mean_ci([])
+
+
+class CompareTests(unittest.TestCase):
+    def test_mean_diff_on_a_known_pattern(self):
+        first = _variant_duel("x", series=20, start=0, rounds=4, pair_wins=[2, 2, 2, 0])
+        second = _variant_duel("y", series=20, start=0, rounds=4, pair_wins=[2, 0, 0, 0])
+        comparison = compare_duels(first, second)
+        self.assertEqual(comparison["opponent"], "moyen")
+        self.assertEqual(comparison["variants"], ["x", "y"])
+        self.assertEqual(comparison["pairs"], 4)
+        self.assertEqual(comparison["win_rate"]["x"], 0.75)
+        self.assertEqual(comparison["win_rate"]["y"], 0.25)
+        self.assertEqual(comparison["mean_diff_per_game"], 0.5)
+        low, high = comparison["ci95"]
+        self.assertLessEqual(low, 0.5)
+        self.assertLessEqual(0.5, high)
+        self.assertEqual(comparison["disagreeing_pairs"], 2)
+
+    def test_half_swept_pairs_cancel_out_but_disagree_everywhere(self):
+        first = _variant_duel("x", series=20, start=0, rounds=4, pair_wins=[2, 2, 0, 0])
+        second = _variant_duel("y", series=20, start=0, rounds=4, pair_wins=[0, 0, 2, 2])
+        comparison = compare_duels(first, second)
+        self.assertEqual(comparison["mean_diff_per_game"], 0.0)
+        self.assertEqual(comparison["disagreeing_pairs"], 4)
+
+    def test_comparison_is_antisymmetric(self):
+        first = _variant_duel("x", series=20, start=0, rounds=3, pair_wins=[2, 1, 0])
+        second = _variant_duel("y", series=20, start=0, rounds=3, pair_wins=[1, 1, 2])
+        forward = compare_duels(first, second)
+        backward = compare_duels(second, first)
+        self.assertEqual(
+            forward["mean_diff_per_game"], -backward["mean_diff_per_game"]
+        )
+
+    def test_compare_refuses_unpaired_duels(self):
+        good = _variant_duel("x", series=20, start=0, rounds=2, pair_wins=[2, 0])
+        cases = {
+            "série": _variant_duel("y", series=21, start=0, rounds=2, pair_wins=[2, 0]),
+            "départ": _variant_duel("y", series=20, start=4, rounds=2, pair_wins=[2, 0]),
+            "volume": _variant_duel("y", series=20, start=0, rounds=3, pair_wins=[2, 0, 0]),
+            "mêmes niveaux": _synthetic_duel(
+                ["moyen", "x"], series=20, start=0, rounds=2,
+                game_winners=["x", "moyen", "moyen", "x"],
+            ),
+            "deux niveaux différents": _synthetic_duel(
+                ["autre", "y"], series=20, start=0, rounds=2,
+                game_winners=["y", "autre", "autre", "y"],
+            ),
+        }
+        for label, duel in cases.items():
+            with self.assertRaises(ValueError, msg=label):
+                compare_duels(good, duel)
+
+    def test_compare_refuses_unshared_seeds(self):
+        first = _variant_duel("x", series=20, start=0, rounds=2, pair_wins=[2, 0])
+        tampered = _variant_duel("y", series=20, start=0, rounds=2, pair_wins=[0, 2])
+        tampered["games"][2]["seed"] += 7
+        with self.assertRaises(ValueError):
+            compare_duels(first, tampered)
+
+
+class ReportFormatTests(unittest.TestCase):
+    def test_v2_report_prints_duel_details_and_timing(self):
+        duel = _variant_duel("difficile", series=20, start=0, rounds=2, pair_wins=[2, 1])
+        report = {
+            "protocol": {
+                "version": 2, "levels": ["moyen", "difficile"],
+                "seed": 20, "rounds": 2, "start": 0,
+            },
+            "ratings": {"moyen": 1450.0, "difficile": 1550.0},
+            "duels": [duel],
+            "timings": {
+                "difficile": {
+                    "moves": 10, "forced_moves": 2,
+                    "median_ms": 40.0, "p95_ms": 90.0, "max_ms": 120.0,
+                    "non_forced": {"moves": 8, "median_ms": 45.0, "p95_ms": 95.0, "max_ms": 120.0},
+                    "by_deal": {"1": {"moves": 4, "median_ms": 40.0, "p95_ms": 60.0, "max_ms": 60.0}},
+                }
+            },
+        }
+        text = format_report(report)
+        self.assertIn("victoires", text)
+        self.assertIn("écart moyen de points", text)
+        self.assertIn("chkobbas par partie", text)
+        self.assertIn("Temps de décision", text)
+        self.assertIn("75.0 %", text)
+
+
+class CompareCliTests(unittest.TestCase):
+    @staticmethod
+    def _write_report(path, duel):
+        path.write_text(
+            json.dumps(
+                {
+                    "protocol": {"version": 2},
+                    "duels": [duel],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def test_main_compare_prints_the_paired_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "courant.json"
+            second = Path(tmp) / "temoin.json"
+            self._write_report(
+                first, _variant_duel("difficile", series=20, start=0, rounds=2, pair_wins=[2, 2]),
+            )
+            self._write_report(
+                second,
+                _variant_duel(
+                    "difficile-sans-minimax", series=20, start=0, rounds=2, pair_wins=[0, 1],
+                ),
+            )
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                main(["--compare", str(first), str(second)])
+        text = out.getvalue()
+        self.assertIn("difficile-sans-minimax", text)
+        self.assertIn("100.0 %", text)
+        self.assertIn("25.0 %", text)
+        self.assertIn("gain établi", text)
+
+    def test_main_compare_refuses_v1_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "v1.json"
+            path.write_text(
+                json.dumps({"protocol": {"version": 1}, "games": []}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(SystemExit):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    main(["--compare", str(path), str(path)])
 
 
 if __name__ == "__main__":
