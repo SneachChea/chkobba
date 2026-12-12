@@ -1,4 +1,5 @@
 import copy
+import math
 import random
 import unittest
 
@@ -10,6 +11,8 @@ from chkobba.ai import (
     HardAI,
     LEVELS,
     _legal_moves,
+    _sweep_risk,
+    _sweeping_ranks,
     make_ai,
 )
 from chkobba.engine import RANKS, SUITS, Card, Game
@@ -69,6 +72,40 @@ def _multi_capture_state(seat: int, opponent_card: Card = Card(9, "♣")) -> Gam
         for card in ALL_CARDS
         if card not in set(own + table + taken + [opponent_card])
     ]
+    game.phase = "playing"
+    game.turn = seat
+    game.deal_index = 1
+    game.last_capture = None
+    return game
+
+
+def _risk_state(own, table, captured, opponent, deck):
+    """État minimal cohérent pour éprouver le risque de chkobba laissée."""
+    game = Game(seed=1)
+    game.table = list(table)
+    game.hands = [list(opponent), list(own)]
+    game.captured = [list(captured), []]
+    game.chkobbas = [0, 0]
+    game.deck = list(deck)
+    game.phase = "playing"
+    game.turn = 1
+    game.deal_index = 1
+    game.last_capture = None
+    return game
+
+
+def _public_state(seat, own, table, captured, opponent):
+    """État jouable en simulation : mains égales, deck multiple de 6."""
+    used = set(own + table + captured + opponent)
+    deck = [card for card in ALL_CARDS if card not in used]
+    game = Game(seed=1)
+    game.table = list(table)
+    game.hands = [[], []]
+    game.hands[seat] = list(own)
+    game.hands[1 - seat] = list(opponent)
+    game.captured = [list(captured), []]
+    game.chkobbas = [0, 0]
+    game.deck = deck
     game.phase = "playing"
     game.turn = seat
     game.deal_index = 1
@@ -313,7 +350,9 @@ class AITests(unittest.TestCase):
 
 
 class ExtremeAITests(unittest.TestCase):
-    """§3.1 : Extrême, témoin identique à Difficile avant toute extraction."""
+    """§3.1 : Extrême démarrait identique à Difficile ; depuis §3.2, les
+    traces figées témoignent de la divergence voulue, les invariances
+    (cartes cachées, jeu inchangé) restent acquises."""
 
     def test_factory_builds_the_extreme_candidate(self):
         extreme = make_ai("extrême")
@@ -360,7 +399,7 @@ class ExtremeAITests(unittest.TestCase):
             for ai in (HardAI(seed=0), ExtremeAI(seed=0)):
                 self.assertEqual(ai.choose(game, player), expected)
 
-    def test_extreme_samples_like_difficile_on_multiple_captures(self):
+    def test_extreme_diverges_from_difficile_on_multiple_captures(self):
         old = HardAI.SIMULATIONS
         HardAI.SIMULATIONS = 4
         try:
@@ -368,12 +407,23 @@ class ExtremeAITests(unittest.TestCase):
                 game = _multi_capture_state(seat)
                 # 8♠ : quatre sommes 7+1 ; 2♥ : la somme 1+1 — cinq coups légaux.
                 self.assertEqual(len(_legal_moves(game, seat)), 5)
-                # Trace figée de Difficile avant extraction, les deux sièges.
-                for ai in (HardAI(seed=7), ExtremeAI(seed=7)):
-                    self.assertEqual(
-                        ai.choose(game, seat),
-                        (Card(8, "♠"), (Card(7, "♦"), Card(1, "♠"))),
-                    )
+                # Témoin figé de Difficile (§3.1), les deux sièges.
+                self.assertEqual(
+                    HardAI(seed=7).choose(game, seat),
+                    (Card(8, "♠"), (Card(7, "♦"), Card(1, "♠"))),
+                )
+            # Siège 0 : les marges simulées dominent, Extrême suit Difficile.
+            self.assertEqual(
+                ExtremeAI(seed=7).choose(_multi_capture_state(0), 0),
+                (Card(8, "♠"), (Card(7, "♦"), Card(1, "♠"))),
+            )
+            # Siège 1 : le risque de chkobba laissée tranche. La prise à 2♥
+            # laisse une table qu'aucune carte ne vide (7+7), les prises à
+            # 8♠ laissent un 7+1 qu'un 8 inconnu peut balayer.
+            self.assertEqual(
+                ExtremeAI(seed=7).choose(_multi_capture_state(1), 1),
+                (Card(2, "♥"), (Card(1, "♣"), Card(1, "♠"))),
+            )
         finally:
             HardAI.SIMULATIONS = old
 
@@ -430,6 +480,131 @@ class ExtremeAITests(unittest.TestCase):
                 self.assertEqual(game.rng.getstate(), rng_state)
         finally:
             HardAI.SIMULATIONS = old
+
+
+class ExtremeDefenceTests(unittest.TestCase):
+    """§3.2, levier défense : le risque de chkobba laissée classe les coups."""
+
+    OWN = [Card(3, "♠"), Card(9, "♦")]
+    TABLE = [Card(5, "♥"), Card(3, "♣")]
+    # Poser 3♠ capture 3♣ et laisse un 5 isolé sur la table.
+    MOVE = (Card(3, "♠"), (Card(3, "♣"),))
+
+    def test_sweeping_ranks_follow_engine_capture_rules(self):
+        game = Game(seed=1)
+        # Un 5 isolé ne tombe que sur l'égalité de valeur.
+        self.assertEqual(_sweeping_ranks(game, [Card(5, "♥")]), {5})
+        # Sans égalité, seule la somme 5+3 vide la table d'un seul coup.
+        self.assertEqual(
+            _sweeping_ranks(game, [Card(5, "♥"), Card(3, "♣")]), {8}
+        )
+        # L'égalité de valeur interdit la somme : un 5 ne prend jamais deux 5.
+        self.assertEqual(
+            _sweeping_ranks(game, [Card(5, "♥"), Card(5, "♠")]), {10}
+        )
+        self.assertEqual(_sweeping_ranks(game, []), set())
+
+    def test_leaving_a_five_is_risky_only_if_fives_remain_unseen(self):
+        opponent = [Card(2, "♣"), Card(3, "♥"), Card(8, "♥")]
+        captured = [Card(8, "♠"), Card(9, "♣"), Card(2, "♦")]
+        pool = [
+            card
+            for card in ALL_CARDS
+            if card
+            not in set(self.OWN + self.TABLE + captured + opponent)
+        ]
+        # Plusieurs 5 inconnus : la table laissée est un danger réel.
+        risky = _risk_state(self.OWN, self.TABLE, captured, opponent, pool)
+        unseen = HardAI._unseen_cards(risky, 1)
+        hidden = sum(1 for card in unseen if card.rank == 5)
+        self.assertGreater(hidden, 0)
+        self.assertEqual(
+            _sweep_risk(risky, 1, *self.MOVE, unseen),
+            1 - math.comb(len(unseen) - hidden, 3) / math.comb(len(unseen), 3),
+        )
+        # Zéro 5 inconnu : les trois autres 5 sont visibles, la table est sûre.
+        safe = _risk_state(
+            self.OWN,
+            self.TABLE,
+            [Card(5, "♠"), Card(5, "♦"), Card(5, "♣")],
+            opponent,
+            pool,
+        )
+        self.assertEqual(_sweep_risk(safe, 1, *self.MOVE, HardAI._unseen_cards(safe, 1)), 0.0)
+
+    def test_last_capture_earns_no_chkobba_but_penultimate_earns_one(self):
+        captured = [Card(8, "♠"), Card(9, "♣"), Card(2, "♦")]
+        # Un 5 reste inconnu, mais la réponse adverse épuise toutes les mains
+        # et toutes les cartes : c'est la dernière prise, sans chkobba.
+        final = _risk_state(
+            [Card(3, "♠")], self.TABLE, captured, [Card(9, "♦")], []
+        )
+        unseen = HardAI._unseen_cards(final, 1)
+        self.assertIn(Card(5, "♠"), unseen)
+        self.assertEqual(_sweep_risk(final, 1, *self.MOVE, unseen), 0.0)
+        # Même coup une carte plus tôt : la prise adverse rapporterait une chkobba.
+        pen = _risk_state(
+            [Card(3, "♠"), Card(2, "♥")],
+            self.TABLE,
+            captured,
+            [Card(9, "♦"), Card(6, "♣")],
+            [Card(7, "♥")],
+        )
+        unseen = HardAI._unseen_cards(pen, 1)
+        hidden = sum(1 for card in unseen if card.rank == 5)
+        self.assertGreater(hidden, 0)
+        expected = 1 - math.comb(len(unseen) - hidden, 2) / math.comb(
+            len(unseen), 2
+        )
+        self.assertEqual(_sweep_risk(pen, 1, *self.MOVE, unseen), expected)
+        self.assertGreater(expected, 0.0)
+
+    def test_extreme_ranks_moves_by_the_leftover_sweep_risk(self):
+        # Deux défausses de valeur égale : Difficile les départage au
+        # pile-ou-face (marges simulées égales, tie-break aléatoire) ;
+        # Extrême suit le risque de chkobba laissée. Défausser 2♠ ne craint
+        # que le 7♦ inconnu, tandis que la table laissée par 3♥ tombe sur
+        # n'importe quel 8 — les quatre sont inconnus.
+        own = [Card(2, "♠"), Card(3, "♥")]
+        table = [Card(5, "♥")]
+        captured = [
+            Card(7, "♠"),
+            Card(7, "♥"),
+            Card(7, "♣"),
+            Card(6, "♠"),
+            Card(9, "♣"),
+        ]
+        opponent = [Card(9, "♦"), Card(6, "♣")]
+        for seat, hard_pick in ((0, (Card(2, "♠"), ())), (1, (Card(3, "♥"), ()))):
+            game = _public_state(seat, own, table, captured, opponent)
+            self.assertEqual(HardAI(seed=7).choose(game, seat), hard_pick)
+            self.assertEqual(
+                ExtremeAI(seed=7).choose(game, seat), (Card(2, "♠"), ())
+            )
+
+    def test_sweep_risk_never_forbids_a_profitable_capture(self):
+        # Capturer le 7♦ laisse un 4 isolé avec deux 4 inconnus : le risque
+        # existe, mais la prise reste rentable — la pénalité classe, elle
+        # n'interdit pas.
+        own = [Card(7, "♣"), Card(2, "♦"), Card(2, "♥")]
+        table = [Card(7, "♦"), Card(4, "♥")]
+        captured = [
+            Card(2, "♣"),
+            Card(3, "♥"),
+            Card(5, "♦"),
+            Card(6, "♠"),
+            Card(8, "♥"),
+            Card(9, "♣"),
+            Card(10, "♥"),
+            Card(3, "♦"),
+        ]
+        opponent = [Card(10, "♠"), Card(9, "♥"), Card(8, "♠")]
+        for seat in (0, 1):
+            game = _public_state(seat, own, table, captured, opponent)
+            move = (Card(7, "♣"), (Card(7, "♦"),))
+            unseen = HardAI._unseen_cards(game, seat)
+            self.assertGreater(_sweep_risk(game, seat, *move, unseen), 0.0)
+            self.assertEqual(ExtremeAI(seed=7).choose(game, seat), move)
 
 
 if __name__ == "__main__":

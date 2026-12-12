@@ -2,11 +2,55 @@
 from __future__ import annotations
 
 import copy
+import math
 import random
 
 from .engine import RANKS, SUITS, Card, Game
 
 ALL_CARDS = tuple(Card(rank, suit) for suit in SUITS for rank in RANKS)
+
+
+def _sweeping_ranks(game: Game, table: list[Card]) -> set[int]:
+    """Rangs capables de vider `table` en une seule prise légale."""
+    whole = tuple(table)
+    return {
+        rank
+        for rank in RANKS
+        if any(
+            capture == whole
+            for capture in game.legal_captures(Card(rank, "♠"), table)
+        )
+    }
+
+
+def _sweep_risk(
+    game: Game,
+    player: int,
+    card: Card,
+    capture: tuple[Card, ...],
+    unseen: list[Card],
+) -> float:
+    """Probabilité que l'adversaire vide la table laissée et marque une chkobba."""
+    opponent = 1 - player
+    leftover = [other for other in game.table if other not in capture]
+    if not capture:
+        leftover.append(card)
+    replies = len(game.hands[opponent])
+    if not leftover or replies == 0:
+        return 0.0
+    # La dernière prise de la manche ne rapporte pas de chkobba.
+    if not game.deck and len(game.hands[player]) == 1 and replies == 1:
+        return 0.0
+    ranks = _sweeping_ranks(game, leftover)
+    if not ranks:
+        return 0.0
+    hidden = sum(1 for other in unseen if other.rank in ranks)
+    if not hidden:
+        return 0.0
+    # Hypergéométrique : au moins une carte capable de vider la table.
+    return 1.0 - math.comb(len(unseen) - hidden, replies) / math.comb(
+        len(unseen), replies
+    )
 
 
 def _card_value(card: Card) -> float:
@@ -249,7 +293,7 @@ class HardAI:
 
         totals = []
         for card, capture in moves:
-            total = 0
+            total = self._move_bonus(game, player, card, capture, unseen)
             for opponent_hand, deck, policy_seed in samples:
                 sim = _simulation_game(game, player, opponent_hand, deck)
                 sim.play(player, card, capture)
@@ -276,13 +320,41 @@ class HardAI:
         visible.update(game.captured[1])
         return [card for card in ALL_CARDS if card not in visible]
 
+    def _move_bonus(
+        self,
+        game: Game,
+        player: int,
+        card: Card,
+        capture: tuple[Card, ...],
+        unseen: list[Card],
+    ) -> float:
+        """Terme additif propre à chaque niveau ; Difficile n'en ajoute aucun."""
+        return 0.0
+
 
 class ExtremeAI(HardAI):
-    """Niveau extrême (banc d'essai) : démarre identique à Difficile.
+    """Niveau extrême (banc d'essai) : candidat au-dessus de Difficile.
 
-    Témoin de la §3.1 : les améliorations mesurées divergeront à partir d'ici,
+    Témoin de la §3.1 : les améliorations mesurées divergent à partir d'ici,
     sans jamais dupliquer la boucle de simulation de Difficile.
     """
+
+    def _move_bonus(
+        self,
+        game: Game,
+        player: int,
+        card: Card,
+        capture: tuple[Card, ...],
+        unseen: list[Card],
+    ) -> float:
+        """§3.2 défense : pénalité du risque de chkobba laissée sur la table.
+
+        Le risque hypergéométrique s'ajoute aux simulations : elles voient
+        déjà la menace, mais avec un bruit d'échantillonnage que ce terme
+        réduit. shortcut: la pénalité double-partiellement le danger échantillonné, un
+        surpoids assumé sur le levier chkobba, à réviser sur la série 30.
+        """
+        return -_sweep_risk(game, player, card, capture, unseen)
 
 
 LEVELS = {"facile": EasyAI, "moyen": ChkobbaAI, "difficile": HardAI}

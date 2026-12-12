@@ -242,7 +242,8 @@ class V2ProtocolTests(unittest.TestCase):
 
 
 class ExtremeWitnessTests(unittest.TestCase):
-    """§3.1 : Extrême, témoin identique à Difficile, duel contre Moyen."""
+    """§3.1 : Extrême démarrait témoin de Difficile. Depuis §3.2 il diverge
+    volontairement ; les traces figées de Difficile restent contraignantes."""
 
     SERIES = 30
 
@@ -321,7 +322,7 @@ class ExtremeWitnessTests(unittest.TestCase):
         )
         self.assertEqual([len(game["rounds"]) for game in difficult], [7, 6])
 
-    def test_extreme_plays_the_same_moves_as_difficile(self):
+    def test_extreme_moves_diverge_from_the_frozen_difficile_traces(self):
         seed = v2_seed(self.SERIES, 0)
         traces = {}
         for order in (
@@ -331,18 +332,6 @@ class ExtremeWitnessTests(unittest.TestCase):
             ("extrême", "moyen"),
         ):
             traces[order] = self._play_with_moves(*order, seed)
-        for base in (("moyen", "difficile"), ("difficile", "moyen")):
-            extreme_order = tuple(
-                "extrême" if level == "difficile" else level for level in base
-            )
-            difficult = traces[base]
-            extreme = traces[extreme_order]
-            self.assertEqual(extreme[0], difficult[0])
-            self.assertEqual(extreme[1], difficult[1])
-            self.assertEqual(extreme[2].scores, difficult[2].scores)
-            self.assertEqual(
-                extreme[2].round_result.winner, difficult[2].round_result.winner
-            )
         # Traces figées du témoin Difficile avant extraction (§3.1) : digest
         # des coupes et coups ordonnés, chaque siège, série 30 paire 0.
         self.assertEqual(
@@ -355,6 +344,25 @@ class ExtremeWitnessTests(unittest.TestCase):
         )
         self.assertEqual(len(traces[("moyen", "difficile")][1]), 216)
         self.assertEqual(len(traces[("difficile", "moyen")][1]), 252)
+        # §3.2 : le levier défense tranche des quasi-égalités. Au siège 0
+        # d'Extrême, huit coups diffèrent de Difficile — le premier au
+        # coup 129 — et la partie retombe sur la même issue.
+        self.assertEqual(
+            traces[("extrême", "moyen")][2].scores,
+            traces[("difficile", "moyen")][2].scores,
+        )
+        diffs = [
+            index
+            for index, (extreme_move, difficult_move) in enumerate(
+                zip(
+                    traces[("extrême", "moyen")][1],
+                    traces[("difficile", "moyen")][1],
+                )
+            )
+            if extreme_move != difficult_move
+        ]
+        self.assertEqual(diffs[:1], [129])
+        self.assertEqual(len(diffs), 8)
 
     def test_bench_accepts_levels_registered_at_runtime(self):
         # Les scripts témoin inscrivent leurs variantes dans LEVELS après
