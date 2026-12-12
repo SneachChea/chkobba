@@ -11,7 +11,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from .ai import LEVELS, _legal_moves, make_ai
+from .ai import BENCH_LEVELS, LEVELS, _legal_moves, make_ai
 from .engine import Game
 
 START_RATING = 1500.0
@@ -124,8 +124,8 @@ def _ai_parameters(levels: Sequence[str]) -> dict:
     """Classe et budget de simulation de chaque niveau engagé."""
     parameters = {}
     for level in levels:
-        entry = {"class": LEVELS[level.lower()].__name__}
-        simulations = getattr(LEVELS[level.lower()], "SIMULATIONS", None)
+        entry = {"class": BENCH_LEVELS[level.lower()].__name__}
+        simulations = getattr(BENCH_LEVELS[level.lower()], "SIMULATIONS", None)
         if simulations is not None:
             entry["simulations"] = simulations
         parameters[level] = entry
@@ -488,7 +488,7 @@ def run_championship(
     if protocol == "v1" and start:
         raise ValueError("l'indice de départ n'existe qu'avec le protocole v2")
     levels = tuple(levels or DEFAULT_LEVELS)
-    unknown = [level for level in levels if level.lower() not in LEVELS]
+    unknown = [level for level in levels if level.lower() not in BENCH_LEVELS]
     if unknown:
         raise ValueError(f"niveaux inconnus : {', '.join(unknown)}")
     if protocol == "v1":

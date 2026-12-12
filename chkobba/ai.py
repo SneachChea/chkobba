@@ -277,13 +277,40 @@ class HardAI:
         return [card for card in ALL_CARDS if card not in visible]
 
 
+class ExtremeAI(HardAI):
+    """Niveau extrême (banc d'essai) : démarre identique à Difficile.
+
+    Témoin de la §3.1 : les améliorations mesurées divergeront à partir d'ici,
+    sans jamais dupliquer la boucle de simulation de Difficile.
+    """
+
+
 LEVELS = {"facile": EasyAI, "moyen": ChkobbaAI, "difficile": HardAI}
+
+
+class _BenchLevels(dict):
+    """Banc d'essai : candidats non publiés, plus tout niveau de LEVELS.
+
+    La repli sur LEVELS vit à la consultation, pas à la construction : les
+    scripts témoin inscrivent leurs variantes dans LEVELS après l'import
+    (scripts/witness_minimax.py) et restent ainsi jouables au championnat.
+    LEVELS, lui, ne publie jamais les candidats.
+    """
+
+    def __contains__(self, key):
+        return dict.__contains__(self, key) or key in LEVELS
+
+    def __missing__(self, key):
+        return LEVELS[key]
+
+
+BENCH_LEVELS = _BenchLevels(extrême=ExtremeAI)
 
 
 def make_ai(
     level: str = "moyen", seed: int | None = None
 ) -> ChkobbaAI | EasyAI | HardAI:
     try:
-        return LEVELS[level.lower()](seed=seed)
+        return BENCH_LEVELS[level.lower()](seed=seed)
     except KeyError:
         raise ValueError(f"niveau inconnu : {level}") from None

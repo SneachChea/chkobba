@@ -1,7 +1,17 @@
+import copy
 import random
 import unittest
 
-from chkobba.ai import ChkobbaAI, EasyAI, HardAI, _legal_moves, make_ai
+from chkobba.ai import (
+    ALL_CARDS,
+    ChkobbaAI,
+    EasyAI,
+    ExtremeAI,
+    HardAI,
+    LEVELS,
+    _legal_moves,
+    make_ai,
+)
 from chkobba.engine import RANKS, SUITS, Card, Game
 
 
@@ -20,6 +30,9 @@ class HiddenCards(list):
     def __deepcopy__(self, memo):
         raise AssertionError("cartes cachées copiées")
 
+    def copy(self):
+        raise AssertionError("cartes cachées copiées")
+
 
 def _medium_endgame(seed: int) -> Game:
     """Joue la manche avec l'IA moyenne jusqu'à la dernière donne."""
@@ -35,9 +48,37 @@ def _medium_endgame(seed: int) -> Game:
     return game
 
 
+def _multi_capture_state(seat: int, opponent_card: Card = Card(9, "♣")) -> Game:
+    """Plusieurs prises légales, cartes cachées non déductibles.
+
+    Le deck compte un multiple de 6 cartes : le moteur redistribue par blocs
+    de 3 et une simulation jouée jusqu'au bout ne doit jamais piocher à vide.
+    """
+    own = [Card(8, "♠"), Card(2, "♥")]
+    table = [Card(7, "♦"), Card(1, "♣"), Card(7, "♥"), Card(1, "♠")]
+    taken = [Card(3, "♦"), Card(6, "♣"), Card(9, "♦")]
+    game = Game(seed=1)
+    game.table = list(table)
+    game.hands = [[], []]
+    game.hands[seat] = list(own)
+    game.hands[1 - seat] = [opponent_card]
+    game.captured = [list(taken), []]
+    game.chkobbas = [0, 0]
+    game.deck = [
+        card
+        for card in ALL_CARDS
+        if card not in set(own + table + taken + [opponent_card])
+    ]
+    game.phase = "playing"
+    game.turn = seat
+    game.deal_index = 1
+    game.last_capture = None
+    return game
+
+
 class AITests(unittest.TestCase):
     def test_ai_keeps_cut_cards_from_seven_up(self):
-        for ai in (ChkobbaAI(), HardAI()):
+        for ai in (ChkobbaAI(), HardAI(), ExtremeAI()):
             for card in (
                 Card(7, "♦"),
                 Card(7, "♠"),
@@ -48,7 +89,7 @@ class AITests(unittest.TestCase):
                 self.assertTrue(ai.keep_cut(card), card)
 
     def test_ai_places_cut_cards_below_seven(self):
-        for ai in (ChkobbaAI(), HardAI()):
+        for ai in (ChkobbaAI(), HardAI(), ExtremeAI()):
             for card in (
                 Card(1, "♦"),
                 Card(2, "♠"),
@@ -58,7 +99,7 @@ class AITests(unittest.TestCase):
                 self.assertFalse(ai.keep_cut(card), card)
 
     def test_all_levels_choose_a_cut(self):
-        for ai in (ChkobbaAI(), HardAI()):
+        for ai in (ChkobbaAI(), HardAI(), ExtremeAI()):
             self.assertTrue(ai.keep_cut(Card(7, "♦")))
             self.assertFalse(ai.keep_cut(Card(2, "♠")))
         easy = EasyAI(seed=0)
@@ -215,10 +256,11 @@ class AITests(unittest.TestCase):
         self.assertEqual(game.deal_index, 6)
         self.assertEqual(game.deck, [])
         game.scores = [0, 20]
-        self.assertEqual(
-            HardAI(seed=0).choose(game, 1),
-            (Card(10, "♠"), (Card(9, "♦"), Card(1, "♠"))),
-        )
+        for ai in (HardAI(seed=0), ExtremeAI(seed=0)):
+            self.assertEqual(
+                ai.choose(game, 1),
+                (Card(10, "♠"), (Card(9, "♦"), Card(1, "♠"))),
+            )
 
     def test_hard_ai_does_not_read_hidden_cards(self):
         full = [Card(rank, suit) for suit in SUITS for rank in RANKS]
@@ -268,6 +310,126 @@ class AITests(unittest.TestCase):
         finally:
             HardAI.SIMULATIONS = old
         self.assertIn(game.phase, {"playing", "round_over", "game_over"})
+
+
+class ExtremeAITests(unittest.TestCase):
+    """§3.1 : Extrême, témoin identique à Difficile avant toute extraction."""
+
+    def test_factory_builds_the_extreme_candidate(self):
+        extreme = make_ai("extrême")
+        self.assertIsInstance(extreme, ExtremeAI)
+        self.assertIsInstance(make_ai("Extrême"), ExtremeAI)
+        # Frontière de publication : le menu du jeu (LEVELS) ne change pas.
+        self.assertEqual(set(LEVELS), {"facile", "moyen", "difficile"})
+        with self.assertRaises(ValueError):
+            make_ai("expert")
+
+    def test_extreme_cut_matches_difficile(self):
+        for card in ALL_CARDS:
+            self.assertEqual(
+                ExtremeAI().keep_cut(card), HardAI().keep_cut(card), card
+            )
+
+    def test_extreme_returns_the_only_legal_move(self):
+        for seat, hand, other in (
+            (1, Card(2, "♥"), Card(5, "♦")),
+            (0, Card(2, "♥"), Card(5, "♦")),
+        ):
+            game = Game(seed=1)
+            game.table = [Card(3, "♣")]
+            game.hands = [[], []]
+            game.hands[seat] = [hand]
+            game.hands[1 - seat] = [other]
+            game.captured = [[], []]
+            game.chkobbas = [0, 0]
+            game.deck = [Card(4, "♠")]
+            game.phase = "playing"
+            game.turn = seat
+            game.deal_index = 1
+            game.last_capture = None
+            self.assertEqual(len(_legal_moves(game, seat)), 1)
+            for ai in (HardAI(seed=0), ExtremeAI(seed=0)):
+                self.assertEqual(ai.choose(game, seat), (Card(2, "♥"), ()))
+
+    def test_extreme_replays_difficile_endgame_decisions(self):
+        cases = [
+            (_medium_endgame(13), 0, (Card(3, "♥"), ())),
+            (_medium_endgame(9), 0, (Card(7, "♦"), ())),
+        ]
+        for game, player, expected in cases:
+            for ai in (HardAI(seed=0), ExtremeAI(seed=0)):
+                self.assertEqual(ai.choose(game, player), expected)
+
+    def test_extreme_samples_like_difficile_on_multiple_captures(self):
+        old = HardAI.SIMULATIONS
+        HardAI.SIMULATIONS = 4
+        try:
+            for seat in (0, 1):
+                game = _multi_capture_state(seat)
+                # 8♠ : quatre sommes 7+1 ; 2♥ : la somme 1+1 — cinq coups légaux.
+                self.assertEqual(len(_legal_moves(game, seat)), 5)
+                # Trace figée de Difficile avant extraction, les deux sièges.
+                for ai in (HardAI(seed=7), ExtremeAI(seed=7)):
+                    self.assertEqual(
+                        ai.choose(game, seat),
+                        (Card(8, "♠"), (Card(7, "♦"), Card(1, "♠"))),
+                    )
+        finally:
+            HardAI.SIMULATIONS = old
+
+    def test_extreme_ignores_hidden_card_permutations(self):
+        old = HardAI.SIMULATIONS
+        HardAI.SIMULATIONS = 4
+        try:
+            for seat in (0, 1):
+                first = ExtremeAI(seed=7).choose(
+                    _multi_capture_state(seat, Card(9, "♣")), seat
+                )
+                second = ExtremeAI(seed=7).choose(
+                    _multi_capture_state(seat, Card(4, "♦")), seat
+                )
+                self.assertEqual(first, second)
+        finally:
+            HardAI.SIMULATIONS = old
+
+    def test_extreme_does_not_read_hidden_cards(self):
+        old = HardAI.SIMULATIONS
+        HardAI.SIMULATIONS = 4
+        try:
+            for seat in (0, 1):
+                game = _multi_capture_state(seat)
+                game.hands[1 - seat] = HiddenCards(game.hands[1 - seat])
+                game.deck = HiddenCards(game.deck)
+                card, capture = ExtremeAI(seed=7).choose(game, seat)
+                self.assertIn((card, capture), _legal_moves(game, seat))
+        finally:
+            HardAI.SIMULATIONS = old
+        # Chemin minimax : la main adverse entièrement déductible reste illisible.
+        game = _medium_endgame(13)
+        game.hands[1] = HiddenCards(game.hands[1])
+        self.assertEqual(ExtremeAI(seed=0).choose(game, 0), (Card(3, "♥"), ()))
+
+    def test_extreme_decision_leaves_the_game_unchanged(self):
+        old = HardAI.SIMULATIONS
+        HardAI.SIMULATIONS = 4
+        try:
+            for game, seat in ((_multi_capture_state(1), 1), (_medium_endgame(13), 0)):
+                before = {
+                    key: copy.deepcopy(value)
+                    for key, value in vars(game).items()
+                    if key != "rng"
+                }
+                rng_state = game.rng.getstate()
+                ExtremeAI(seed=7).choose(game, seat)
+                after = {
+                    key: copy.deepcopy(value)
+                    for key, value in vars(game).items()
+                    if key != "rng"
+                }
+                self.assertEqual(after, before)
+                self.assertEqual(game.rng.getstate(), rng_state)
+        finally:
+            HardAI.SIMULATIONS = old
 
 
 if __name__ == "__main__":

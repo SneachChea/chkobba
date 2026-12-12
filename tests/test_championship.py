@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import random
@@ -8,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from chkobba import championship
+from chkobba.ai import LEVELS, ChkobbaAI, make_ai
 from chkobba.championship import (
     fit_elo,
     format_report,
@@ -237,6 +239,138 @@ class V2ProtocolTests(unittest.TestCase):
     def test_unknown_level_is_rejected(self):
         with self.assertRaises(ValueError):
             run_championship(rounds=1, levels=("moyen", "inconnu"))
+
+
+class ExtremeWitnessTests(unittest.TestCase):
+    """§3.1 : Extrême, témoin identique à Difficile, duel contre Moyen."""
+
+    SERIES = 30
+
+    @staticmethod
+    def _play_with_moves(level0, level1, seed):
+        """Rejoue une partie en enregistrant coupes et coups, comme play_game."""
+        game = Game(seed)
+        ais = [
+            make_ai(level0, seed=seed + 1_000_003),
+            make_ai(level1, seed=seed + 2_000_006),
+        ]
+        cuts = []
+        moves = []
+        while game.phase != "game_over":
+            if game.phase == "round_over":
+                game.new_round()
+            while True:
+                cut_kept = ais[game.starter].keep_cut(game.cut_card)
+                if game.choose_cut(cut_kept):
+                    cuts.append((game.round_number, game.starter, cut_kept))
+                    break
+            while game.phase == "playing":
+                player = game.turn
+                card, capture = ais[player].choose(game, player)
+                moves.append((game.deal_index, player, card, tuple(capture)))
+                game.play(player, card, capture)
+        return cuts, moves, game
+
+    @staticmethod
+    def _trace_digest(trace):
+        """Digest d'une trace reproductible (coupes, coups, scores, gagnant)."""
+        cuts, moves, game = trace
+        payload = repr((cuts, moves, game.scores, game.round_result.winner))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+    def test_v2_bench_runs_the_extreme_candidate(self):
+        report = run_championship(
+            rounds=1, seed=self.SERIES, levels=("extrême", "moyen"), protocol="v2"
+        )
+        self.assertEqual(report["protocol"]["levels"], ["extrême", "moyen"])
+        self.assertEqual(
+            report["ai"]["extrême"], {"class": "ExtremeAI", "simulations": 16}
+        )
+        duel = report["duels"][0]
+        expected = v2_seed(self.SERIES, 0)
+        self.assertEqual([game["seed"] for game in duel["games"]], [expected, expected])
+        self.assertEqual(duel["games"][0]["levels"], ["extrême", "moyen"])
+        self.assertEqual(duel["games"][1]["levels"], ["moyen", "extrême"])
+        self.assertIn(duel["games"][0]["winner"], ("extrême", "moyen"))
+        self.assertIn("extrême", report["timings"])
+
+    def test_extreme_witness_duel_matches_difficile(self):
+        duels = {}
+        for pair in (("difficile", "moyen"), ("extrême", "moyen")):
+            report = run_championship(
+                rounds=1, seed=self.SERIES, levels=pair, protocol="v2"
+            )
+            duels[pair] = report["duels"][0]
+        difficult = duels[("difficile", "moyen")]["games"]
+        extreme = duels[("extrême", "moyen")]["games"]
+        for extreme_game, difficult_game in zip(extreme, difficult):
+            # « winner » nomme le niveau : l'identité se juge au siège gagnant.
+            seat_of_winner = lambda game: game["levels"].index(game["winner"])
+            self.assertEqual(extreme_game["seed"], difficult_game["seed"])
+            self.assertEqual(extreme_game["scores"], difficult_game["scores"])
+            self.assertEqual(extreme_game["rounds"], difficult_game["rounds"])
+            self.assertEqual(
+                seat_of_winner(extreme_game), seat_of_winner(difficult_game)
+            )
+        # Partie complète figée avant extraction (§3.1) : série 30, paire 0.
+        self.assertEqual(
+            [game["winner"] for game in difficult], ["moyen", "difficile"]
+        )
+        self.assertEqual(
+            [game["scores"] for game in difficult], [[20, 22], [6, 24]]
+        )
+        self.assertEqual([len(game["rounds"]) for game in difficult], [7, 6])
+
+    def test_extreme_plays_the_same_moves_as_difficile(self):
+        seed = v2_seed(self.SERIES, 0)
+        traces = {}
+        for order in (
+            ("moyen", "difficile"),
+            ("difficile", "moyen"),
+            ("moyen", "extrême"),
+            ("extrême", "moyen"),
+        ):
+            traces[order] = self._play_with_moves(*order, seed)
+        for base in (("moyen", "difficile"), ("difficile", "moyen")):
+            extreme_order = tuple(
+                "extrême" if level == "difficile" else level for level in base
+            )
+            difficult = traces[base]
+            extreme = traces[extreme_order]
+            self.assertEqual(extreme[0], difficult[0])
+            self.assertEqual(extreme[1], difficult[1])
+            self.assertEqual(extreme[2].scores, difficult[2].scores)
+            self.assertEqual(
+                extreme[2].round_result.winner, difficult[2].round_result.winner
+            )
+        # Traces figées du témoin Difficile avant extraction (§3.1) : digest
+        # des coupes et coups ordonnés, chaque siège, série 30 paire 0.
+        self.assertEqual(
+            self._trace_digest(traces[("moyen", "difficile")]),
+            "bc629eb5f41ea5bb",
+        )
+        self.assertEqual(
+            self._trace_digest(traces[("difficile", "moyen")]),
+            "3b48cd1b8ae8575f",
+        )
+        self.assertEqual(len(traces[("moyen", "difficile")][1]), 216)
+        self.assertEqual(len(traces[("difficile", "moyen")][1]), 252)
+
+    def test_bench_accepts_levels_registered_at_runtime(self):
+        # Les scripts témoin inscrivent leurs variantes dans LEVELS après
+        # l'import (scripts/witness_minimax.py) : le banc doit les accepter.
+        LEVELS["témoin-temporaire"] = ChkobbaAI
+        try:
+            self.assertIsInstance(make_ai("témoin-temporaire"), ChkobbaAI)
+            report = run_championship(
+                rounds=1,
+                seed=self.SERIES,
+                levels=("témoin-temporaire", "facile"),
+                protocol="v2",
+            )
+            self.assertEqual(report["ai"]["témoin-temporaire"], {"class": "ChkobbaAI"})
+        finally:
+            del LEVELS["témoin-temporaire"]
 
 
 class CliTests(unittest.TestCase):
