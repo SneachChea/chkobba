@@ -449,15 +449,20 @@ class ExtremeResultValueTests(unittest.TestCase):
     def test_certain_game_outcome_dominates_any_round_points(self):
         extreme = ExtremeAI(seed=0)
         win = Game(seed=1)
-        win.round_result = self._result([0, 10], [20, 31], True, 1)
+        win.round_result = self._result([0, 23], [20, 23], True, 1)
         loss = Game(seed=1)
-        loss.round_result = self._result([10, 0], [31, 20], True, 0)
-        self.assertGreater(extreme._result_value(win, 1, 0), 10)
-        self.assertLess(extreme._result_value(loss, 1, 0), -10)
+        loss.round_result = self._result([23, 0], [23, 20], True, 0)
+        # Une manche non décisive peut rapporter jusqu'à 22 points
+        # (18 chkobbas + 4 catégories) ; l'égalité à 21 en est un cas réel.
+        tie = Game(seed=1)
+        tie.round_result = self._result([1, 21], [21, 21], False, None)
+        self.assertEqual(extreme._result_value(tie, 1, 0), 20)
+        self.assertGreater(extreme._result_value(win, 1, 0), 22)
+        self.assertLess(extreme._result_value(loss, 1, 0), -22)
         # Difficile reste l'identité : simple écart de points de manche.
         hard = HardAI(seed=0)
-        self.assertEqual(hard._result_value(win, 1, 0), 10)
-        self.assertEqual(hard._result_value(loss, 1, 0), -10)
+        self.assertEqual(hard._result_value(win, 1, 0), 23)
+        self.assertEqual(hard._result_value(loss, 1, 0), -23)
 
     def test_tie_at_21_falls_back_to_the_round_points(self):
         extreme = ExtremeAI(seed=0)

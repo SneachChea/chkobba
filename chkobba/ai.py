@@ -289,15 +289,16 @@ class ExtremeAI(HardAI):
     def _result_value(self, game: Game, player: int, opponent: int) -> float:
         """§3.2 victoire : une issue certaine domine tout écart de manche.
 
-        L'écart maximal d'une manche est 10 (6 chkobbas + 4 catégories) ;
-        l'égalité à 21 prolonge et retombe sur cet écart.
+        Une manche peut compter jusqu'à 22 points (18 chkobbas en 36 coups
+        + 4 catégories) ; ±23 domine donc une manche non décisive. L'égalité
+        à 21 prolonge et retombe sur l'écart de manche.
         """
         result = game.round_result
         if result.game_over:
             if result.winner == player:
-                return 11.0
+                return 23.0
             if result.winner == opponent:
-                return -11.0
+                return -23.0
         return result.points[player] - result.points[opponent]
 
 
