@@ -9,12 +9,10 @@ from chkobba.ai import (
     ExtremeAI,
     HardAI,
     LEVELS,
-    _category_chances,
     _legal_moves,
-    _ObjectiveAI,
     make_ai,
 )
-from chkobba.engine import RANKS, SUITS, Card, Game
+from chkobba.engine import RANKS, SUITS, Card, Game, RoundResult
 
 
 class HiddenCards(list):
@@ -73,22 +71,6 @@ def _multi_capture_state(seat: int, opponent_card: Card = Card(9, "♣")) -> Gam
     ]
     game.phase = "playing"
     game.turn = seat
-    game.deal_index = 1
-    game.last_capture = None
-    return game
-
-
-def _category_state(captured_self=(), captured_opp=(), own=(), table=()):
-    """État minimal pour estimer les catégories du point de vue du siège 1."""
-    used = set(captured_self) | set(captured_opp) | set(own) | set(table)
-    game = Game(seed=1)
-    game.table = list(table)
-    game.hands = [[], list(own)]
-    game.captured = [list(captured_opp), list(captured_self)]
-    game.chkobbas = [0, 0]
-    game.deck = [card for card in ALL_CARDS if card not in used]
-    game.phase = "playing"
-    game.turn = 1
     game.deal_index = 1
     game.last_capture = None
     return game
@@ -331,9 +313,7 @@ class AITests(unittest.TestCase):
 
 
 class ExtremeAITests(unittest.TestCase):
-    """§3.1 : Extrême démarrait identique à Difficile ; depuis §3.2, les
-    traces figées témoignent de la divergence voulue, les invariances
-    (cartes cachées, jeu inchangé) restent acquises."""
+    """§3.1 : Extrême, témoin identique à Difficile avant toute extraction."""
 
     def test_factory_builds_the_extreme_candidate(self):
         extreme = make_ai("extrême")
@@ -380,7 +360,7 @@ class ExtremeAITests(unittest.TestCase):
             for ai in (HardAI(seed=0), ExtremeAI(seed=0)):
                 self.assertEqual(ai.choose(game, player), expected)
 
-    def test_extreme_matches_difficile_on_multiple_captures(self):
+    def test_extreme_samples_like_difficile_on_multiple_captures(self):
         old = HardAI.SIMULATIONS
         HardAI.SIMULATIONS = 4
         try:
@@ -388,15 +368,12 @@ class ExtremeAITests(unittest.TestCase):
                 game = _multi_capture_state(seat)
                 # 8♠ : quatre sommes 7+1 ; 2♥ : la somme 1+1 — cinq coups légaux.
                 self.assertEqual(len(_legal_moves(game, seat)), 5)
-                # Témoin figé de Difficile (§3.1), les deux sièges.
-                expected = (Card(8, "♠"), (Card(7, "♦"), Card(1, "♠")))
-                self.assertEqual(HardAI(seed=7).choose(game, seat), expected)
-                # §3.2 objectifs : la politique de rollout ramène ici
-                # Extrême sur la prise de Difficile, aux deux sièges.
-                self.assertEqual(
-                    ExtremeAI(seed=7).choose(_multi_capture_state(seat), seat),
-                    expected,
-                )
+                # Trace figée de Difficile avant extraction, les deux sièges.
+                for ai in (HardAI(seed=7), ExtremeAI(seed=7)):
+                    self.assertEqual(
+                        ai.choose(game, seat),
+                        (Card(8, "♠"), (Card(7, "♦"), Card(1, "♠"))),
+                    )
         finally:
             HardAI.SIMULATIONS = old
 
@@ -455,82 +432,38 @@ class ExtremeAITests(unittest.TestCase):
             HardAI.SIMULATIONS = old
 
 
-class ExtremeObjectiveTests(unittest.TestCase):
-    """§3.2, levier objectifs : chances de gagner chaque catégorie."""
+class ExtremeResultValueTests(unittest.TestCase):
+    """§3.2, levier victoire de partie : le certain domine l'écart de manche."""
 
-    def test_six_acquired_diamonds_win_dinari(self):
-        game = _category_state(
-            captured_self=[Card(rank, "♦") for rank in range(1, 7)]
+    @staticmethod
+    def _result(points, totals, game_over, winner):
+        return RoundResult(
+            final_points={},
+            chkobba_counts=[0, 0],
+            points=points,
+            totals=totals,
+            game_over=game_over,
+            winner=winner,
         )
-        chances = _category_chances(game, 1)
-        self.assertEqual(chances["dinari"], 1.0)
 
-    def test_twenty_one_acquired_cards_win_carta(self):
-        game = _category_state(captured_self=ALL_CARDS[:21])
-        chances = _category_chances(game, 1)
-        self.assertEqual(chances["carta"], 1.0)
+    def test_certain_game_outcome_dominates_any_round_points(self):
+        extreme = ExtremeAI(seed=0)
+        win = Game(seed=1)
+        win.round_result = self._result([0, 10], [20, 31], True, 1)
+        loss = Game(seed=1)
+        loss.round_result = self._result([10, 0], [31, 20], True, 0)
+        self.assertGreater(extreme._result_value(win, 1, 0), 10)
+        self.assertLess(extreme._result_value(loss, 1, 0), -10)
+        # Difficile reste l'identité : simple écart de points de manche.
+        hard = HardAI(seed=0)
+        self.assertEqual(hard._result_value(win, 1, 0), 10)
+        self.assertEqual(hard._result_value(loss, 1, 0), -10)
 
-    def test_three_acquired_sevens_win_barmila(self):
-        game = _category_state(
-            captured_self=[Card(7, "♠"), Card(7, "♥"), Card(7, "♣")]
-        )
-        chances = _category_chances(game, 1)
-        self.assertEqual(chances["barmila"], 1.0)
-
-    def test_two_sevens_each_leave_barmila_to_the_sixes(self):
-        sevens = [Card(7, "♠"), Card(7, "♥"), Card(7, "♣"), Card(7, "♦")]
-        sixes = [Card(6, "♠"), Card(6, "♥"), Card(6, "♣"), Card(6, "♦")]
-        lead = _category_state(
-            captured_self=sevens[:2] + sixes[:3],
-            captured_opp=sevens[2:] + sixes[3:],
-        )
-        behind = _category_state(
-            captured_self=sevens[:2] + sixes[3:],
-            captured_opp=sevens[2:] + sixes[:3],
-        )
-        tied = _category_state(
-            captured_self=sevens[:2] + sixes[:2],
-            captured_opp=sevens[2:] + sixes[2:],
-        )
-        self.assertEqual(_category_chances(lead, 1)["barmila"], 1.0)
-        self.assertEqual(_category_chances(behind, 1)["barmila"], 0.0)
-        # Égalité de sixes : aucun point, la catégorie n'est pas gagnée.
-        self.assertEqual(_category_chances(tied, 1)["barmila"], 0.0)
-
-    def test_seven_of_diamonds_accumulates_dinari_barmila_and_saba(self):
-        with_diamond = _category_state(captured_self=[Card(7, "♦")])
-        with_spade = _category_state(captured_self=[Card(7, "♠")])
-        diamond = _category_chances(with_diamond, 1)
-        spade = _category_chances(with_spade, 1)
-        self.assertEqual(diamond["saba"], 1.0)
-        self.assertEqual(spade["saba"], 0.5)
-        # Le 7♦ compte aussi comme carreau ; le 7♠ non.
-        self.assertGreater(diamond["dinari"], spade["dinari"])
-        # Les deux restent des sept : même effet sur barmila.
-        self.assertEqual(diamond["barmila"], spade["barmila"])
-
-    def test_tied_dinari_with_no_hidden_diamond_scores_nothing(self):
-        game = _category_state(
-            captured_self=[Card(rank, "♦") for rank in range(1, 6)],
-            captured_opp=[Card(rank, "♦") for rank in range(6, 11)],
-        )
-        self.assertEqual(_category_chances(game, 1)["dinari"], 0.0)
-
-    def test_category_chances_do_not_read_hidden_cards(self):
-        game = _category_state(captured_self=[Card(7, "♦")])
-        game.hands[0] = HiddenCards([Card(2, "♣")])
-        game.deck = HiddenCards(game.deck)
-        self.assertEqual(_category_chances(game, 1)["saba"], 1.0)
-
-    def test_extreme_rollouts_use_objectives_only_for_itself(self):
-        for seat in (0, 1):
-            policies = ExtremeAI(seed=7)._rollout_policies(seat, 123)
-            self.assertIsInstance(policies[seat], _ObjectiveAI)
-            # L'adversaire reste le modèle ChkobbaAI, jamais le solveur.
-            self.assertIs(type(policies[1 - seat]), ChkobbaAI)
-        hard = HardAI(seed=7)._rollout_policies(1, 123)
-        self.assertIs(hard[0], hard[1])
-        self.assertIs(type(hard[0]), ChkobbaAI)
+    def test_tie_at_21_falls_back_to_the_round_points(self):
+        extreme = ExtremeAI(seed=0)
+        tie = Game(seed=1)
+        tie.round_result = self._result([4, 6], [21, 21], False, None)
+        self.assertEqual(extreme._result_value(tie, 1, 0), 2)
 
 
 if __name__ == "__main__":

@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import copy
-import math
 import random
-from functools import lru_cache
 
 from .engine import RANKS, SUITS, Card, Game
 
@@ -23,110 +21,6 @@ def _card_value(card: Card) -> float:
     if card.rank == 6:
         value += 2
     return value
-
-
-@lru_cache(maxsize=None)
-def _binomial_tail(n: int, first: int) -> float:
-    """P(X >= first) pour X ~ Binomiale(n, 1/2), mémoïsée."""
-    if first <= 0:
-        return 1.0
-    if first > n:
-        return 0.0
-    return sum(math.comb(n, k) for k in range(first, n + 1)) / 2**n
-
-
-@lru_cache(maxsize=None)
-def _binomial_at(n: int, k: int) -> float:
-    """P(X == k) pour X ~ Binomiale(n, 1/2), mémoïsée."""
-    if k < 0 or k > n:
-        return 0.0
-    return math.comb(n, k) / 2**n
-
-
-def _win_chance(known_self: int, known_opp: int, unknown: int) -> float:
-    """Chance de finir strictement devant ; une égalité ne rapporte rien."""
-    # final_self = known_self + X, final_opp = known_opp + unknown - X.
-    return _binomial_tail(unknown, (known_opp + unknown - known_self) // 2 + 1)
-
-
-def _tie_chance(known_self: int, known_opp: int, unknown: int) -> float:
-    """Chance que les deux camps finissent à égalité."""
-    diff = known_opp + unknown - known_self
-    if diff % 2:
-        return 0.0
-    return _binomial_at(unknown, diff // 2)
-
-
-def _category_chances_from(
-    captured_self: list[Card],
-    captured_opp: list[Card],
-    own_hand: list[Card],
-) -> dict[str, float]:
-    """Chances de gagner chaque catégorie sans lire les cartes cachées.
-
-    Les cartes de la main propre sont attribuées au joueur ; toutes les
-    autres cartes non acquises (table, pioche, main adverse) sont réparties
-    à 50/50. Une catégorie déjà décidée vaut 1 ou 0 et ne départage donc
-    plus les coups.
-    """
-    own = list(captured_self) + list(own_hand)
-    opp = list(captured_opp)
-
-    def tally(cards: list[Card], predicate) -> int:
-        return sum(1 for card in cards if predicate(card))
-
-    chances = {}
-    for name, total, predicate in (
-        ("carta", len(ALL_CARDS), lambda card: True),
-        ("dinari", 10, lambda card: card.suit == "♦"),
-    ):
-        known_self = tally(own, predicate)
-        known_opp = tally(opp, predicate)
-        chances[name] = _win_chance(
-            known_self, known_opp, total - known_self - known_opp
-        )
-
-    own_sevens = tally(own, lambda card: card.rank == 7)
-    opp_sevens = tally(opp, lambda card: card.rank == 7)
-    unknown_sevens = 4 - own_sevens - opp_sevens
-    own_sixes = tally(own, lambda card: card.rank == 6)
-    opp_sixes = tally(opp, lambda card: card.rank == 6)
-    unknown_sixes = 4 - own_sixes - opp_sixes
-    chances["barmila"] = _win_chance(
-        own_sevens, opp_sevens, unknown_sevens
-    ) + _tie_chance(own_sevens, opp_sevens, unknown_sevens) * _win_chance(
-        own_sixes, opp_sixes, unknown_sixes
-    )
-
-    if any(card.is_seven_of_diamonds for card in own):
-        chances["saba"] = 1.0
-    elif any(card.is_seven_of_diamonds for card in opp):
-        chances["saba"] = 0.0
-    else:
-        chances["saba"] = 0.5
-    return chances
-
-
-def _category_chances(game: Game, player: int) -> dict[str, float]:
-    """Chances de gagner chaque catégorie pour `player`."""
-    return _category_chances_from(
-        game.captured[player],
-        game.captured[1 - player],
-        game.hands[player],
-    )
-
-
-def _move_chances(
-    game: Game, player: int, card: Card, capture: tuple[Card, ...]
-) -> dict[str, float]:
-    """Chances après le coup, sans modifier le jeu réel."""
-    captured_self = list(game.captured[player])
-    if capture:
-        captured_self.extend((card, *capture))
-    own_hand = [other for other in game.hands[player] if other != card]
-    return _category_chances_from(
-        captured_self, game.captured[1 - player], own_hand
-    )
 
 
 def _legal_moves(
@@ -168,9 +62,7 @@ class ChkobbaAI:
                     )
                 )
             else:
-                moves.append(
-                    (self._discard_score(game, player, card), (card, ()))
-                )
+                moves.append((self._discard_score(game, card), (card, ())))
         best = max(score for score, _ in moves)
         top = [move for score, move in moves if score >= best - 1e-9]
         return self.rng.choice(top)
@@ -199,39 +91,8 @@ class ChkobbaAI:
             score += 3.0
         return score + self.rng.random() * 0.05
 
-    def _discard_score(self, game: Game, player: int, card: Card) -> float:
+    def _discard_score(self, game: Game, card: Card) -> float:
         return -_card_value(card) + self.rng.random() * 0.05
-
-
-class _ObjectiveAI(ChkobbaAI):
-    """Politique de rollout d'Extrême : valorise les catégories du point.
-
-    Elle remplace les bonus fixes de `_card_value` par les chances estimées
-    de gagner chaque catégorie après le coup. L'état initial étant commun à
-    tous les coups, maximiser l'après revient à maximiser la variation.
-    """
-
-    def _capture_score(
-        self,
-        game: Game,
-        player: int,
-        card: Card,
-        capture: tuple[Card, ...],
-    ) -> float:
-        remaining = [other for other in game.table if other not in capture]
-        final = self._is_final_play(game, player)
-        score = 2.0 + sum(_move_chances(game, player, card, capture).values())
-        if not remaining and not final:
-            score += 8.0
-        if final:
-            score += 3.0
-        return score + self.rng.random() * 0.05
-
-    def _discard_score(self, game: Game, player: int, card: Card) -> float:
-        return (
-            sum(_move_chances(game, player, card, ()).values())
-            + self.rng.random() * 0.05
-        )
 
 
 class EasyAI:
@@ -388,19 +249,16 @@ class HardAI:
 
         totals = []
         for card, capture in moves:
-            total = 0.0
+            total = 0
             for opponent_hand, deck, policy_seed in samples:
                 sim = _simulation_game(game, player, opponent_hand, deck)
                 sim.play(player, card, capture)
-                policies = self._rollout_policies(player, policy_seed)
+                policy = ChkobbaAI(seed=policy_seed)
                 while sim.phase == "playing":
                     turn = sim.turn
-                    next_card, next_capture = policies[turn].choose(sim, turn)
+                    next_card, next_capture = policy.choose(sim, turn)
                     sim.play(turn, next_card, next_capture)
-                total += (
-                    sim.round_result.points[player]
-                    - sim.round_result.points[opponent]
-                )
+                total += self._result_value(sim, player, opponent)
             totals.append(total)
 
         best = max(totals)
@@ -415,30 +273,32 @@ class HardAI:
         visible.update(game.captured[1])
         return [card for card in ALL_CARDS if card not in visible]
 
-    def _rollout_policies(
-        self, player: int, seed: int
-    ) -> tuple[ChkobbaAI, ChkobbaAI]:
-        """Politiques des deux sièges pour un rollout ; Difficile reste identique."""
-        policy = ChkobbaAI(seed=seed)
-        return policy, policy
+    def _result_value(self, game: Game, player: int, opponent: int) -> float:
+        """Valeur d'une manche simulée ; Difficile garde l'écart de points."""
+        result = game.round_result
+        return result.points[player] - result.points[opponent]
 
 
 class ExtremeAI(HardAI):
-    """Niveau extrême (banc d'essai) : candidat au-dessus de Difficile.
+    """Niveau extrême (banc d'essai) : démarre identique à Difficile.
 
-    Témoin de la §3.1 : les améliorations mesurées divergent à partir d'ici,
+    Témoin de la §3.1 : les améliorations mesurées divergeront à partir d'ici,
     sans jamais dupliquer la boucle de simulation de Difficile.
     """
 
-    def _rollout_policies(
-        self, player: int, seed: int
-    ) -> tuple[ChkobbaAI, ChkobbaAI]:
-        """§3.2 objectifs : seule la politique d'Extrême vise les catégories."""
-        opponent = ChkobbaAI(seed=seed)
-        own = _ObjectiveAI(seed=seed)
-        if player == 0:
-            return own, opponent
-        return opponent, own
+    def _result_value(self, game: Game, player: int, opponent: int) -> float:
+        """§3.2 victoire : une issue certaine domine tout écart de manche.
+
+        L'écart maximal d'une manche est 10 (6 chkobbas + 4 catégories) ;
+        l'égalité à 21 prolonge et retombe sur cet écart.
+        """
+        result = game.round_result
+        if result.game_over:
+            if result.winner == player:
+                return 11.0
+            if result.winner == opponent:
+                return -11.0
+        return result.points[player] - result.points[opponent]
 
 
 LEVELS = {"facile": EasyAI, "moyen": ChkobbaAI, "difficile": HardAI}
