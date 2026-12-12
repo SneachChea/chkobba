@@ -105,27 +105,32 @@ victoire.
 Chaque décision de dernière donne de Difficile (coups multiples, main
 adverse entièrement déductible) est confrontée au solveur exact : le coup
 réellement joué, le coup qu'aurait joué la version d'avant, et le coup
-optimal. Les 500 parties du duel Moyen–Difficile sont rejouées à l'identique
-(vainqueurs et scores vérifiés partie par partie, 9 min 42 s) :
-**7 705 décisions analysées**.
+optimal. Les 500 parties du duel Moyen–Difficile sont rejouées à
+l'identique — vainqueurs, scores et points de **chaque manche** vérifiés
+partie par partie, 9 min 40 s — soit **7 705 décisions analysées**, chacune
+archivée avec sa position publique et ses coups.
 
 | Mesure | Résultat |
 |---|---|
 | Coups joués sous-optimaux (minimax, `b3caffd`) | **0 sur 7 705** |
-| Choix de l'ancienne version sous-optimaux | 283 (3,7 %) |
-| — dont coupaient l'issue de la partie | 18 |
+| Désaccord de coup de l'ancienne version avec l'optimal | 3 273 (42,5 % des décisions) |
+| — dont sous-optimaux selon le solveur | 289 (3,8 %) |
+| — — dont coupaient l'issue de la partie | 22 |
 | Points de manche perdus par l'ancienne (issue égale) | 1,83 en moyenne, 8 au pire |
 
-**Lecture.** Vu du solveur exact, l'ancienne version se trompe rarement
-(3,7 %) et pas cher (1,8 point par faute) — le minimax actuel, lui, ne se
-trompe jamais, par construction. Pourtant le témoin apparié montre que
-l'ancienne gagnait 8,4 points de taux de victoire de plus contre Moyen. Les
-deux mesures racontent la même histoire : ses « erreurs » au sens du jeu
-parfait sont pour l'essentiel des coups qui exploitent la prévisibilité de
-l'adversaire réel. La perfection contre un joueur imaginaire bat la
-modélisation d'un joueur réel seulement si l'adversaire est réellement
-parfait — Moyen ne l'est pas. C'est la modélisation de l'adversaire, et non
-la perfection de la fin de manche, qu'Extrême doit construire.
+**Lecture.** Deux mesures bien distinctes. Contre un adversaire parfait, la
+version d'avant choisit un autre coup que l'optimal dans 42,5 % des
+décisions de dernière donne — mais 9 fois sur 10, ce coup différent vaut
+exactement autant selon le solveur ; seuls 3,8 % des choix perdent réellement
+(1,8 point par faute). Le témoin apparié (−8,4 pts pour le minimax) montre
+pourtant que l'ensemble de ces coups « équivalents contre un joueur parfait »
+profite nettement contre le Moyen *réel* : à valeur égale en jeu parfait,
+deux coups ne sont pas équivalents contre un adversaire prévisible. Le
+diagnostic photographie la divergence coup par coup ; le témoin en établit
+l'effet net. La lecture la plus cohérente — que le témoin rend probable sans
+la démontrer coup par coup — est que l'échantillonnage modélise le style
+avide de Moyen là où le solveur l'ignore. Pour Extrême : la fin de manche se
+joue contre un modèle de l'adversaire, pas contre un joueur parfait.
 
 ## Ce que la référence dit à Extrême
 
