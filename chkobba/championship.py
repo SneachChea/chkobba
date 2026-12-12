@@ -21,6 +21,9 @@ DEFAULT_SEED = 0
 DEFAULT_LEVELS = tuple(LEVELS)
 PROTOCOLS = ("v1", "v2")
 
+# shortcut: en dessous, un écart apparié n'est affiché « établi » qu'à titre indicatif
+MIN_ESTABLISHED_PAIRS = 10
+
 # shortcut: plafond d'indices par série v2, largement au-delà de tout benchmark
 _V2_INDEX_SPAN = 1_000_000
 
@@ -159,7 +162,6 @@ def duel_stats(duel: dict) -> dict:
     sièges d'une même paire partagent le même monde (même graine).
     """
     first, second = duel["levels"]
-    games = duel["games"]
     wins = {first: 0, second: 0}
     seats = {first: {0: 0, 1: 0}, second: {0: 0, 1: 0}}
     made = {first: 0, second: 0}
@@ -167,17 +169,16 @@ def duel_stats(duel: dict) -> dict:
     rounds_total = 0
     parts_total = dict.fromkeys((*CATEGORIES, "chkobba"), 0)
 
-    for pair_index in range(len(games) // 2):
+    for forward, backward in _validated_pairs(duel):
         pair_score = 0.0
-        for seat in (0, 1):
-            game = games[2 * pair_index + seat]
+        for game in (forward, backward):
             winner = game["winner"]
             wins[winner] += 1
-            seat_of_first = 0 if game["levels"][0] == first else 1
-            seats[winner][seat_of_first] += 1
+            seats[winner][0 if game["levels"][0] == winner else 1] += 1
             if winner == first:
                 pair_score += 1
             rounds_total += len(game["rounds"])
+            seat_of_first = 0 if game["levels"][0] == first else 1
             for entry in game["rounds"]:
                 parts = round_point_components(entry)
                 sign = 1 if game["levels"][0] == first else -1
@@ -188,7 +189,7 @@ def duel_stats(duel: dict) -> dict:
         pair_wins.append(pair_score / 2)
 
     low, high = bootstrap_mean_ci(pair_wins)
-    games_count = len(games)
+    games_count = 2 * duel["rounds"]
     diff = {
         key: value / rounds_total for key, value in parts_total.items()
     }
@@ -211,6 +212,35 @@ def duel_stats(duel: dict) -> dict:
             second: made[second] / games_count,
         },
     }
+
+
+def _validated_pairs(duel: dict) -> list[tuple[dict, dict]]:
+    """Paires (aller, retour) d'un duel, structure et graines vérifiées.
+
+    Un duel v2 doit contenir exactement 2×rounds parties, chaque paire sur la
+    graine attendue v2_seed(série, départ + indice), sièges inversés.
+    """
+    rounds = duel["rounds"]
+    games = duel["games"]
+    if len(games) != 2 * rounds:
+        raise ValueError(
+            f"duel incomplet : {len(games)} parties pour {rounds} paires déclarées"
+        )
+    levels = list(duel["levels"])
+    pairs: list[tuple[dict, dict]] = []
+    for index in range(rounds):
+        forward, backward = games[2 * index], games[2 * index + 1]
+        expected = v2_seed(duel["series"], duel["start"] + index)
+        if forward["seed"] != expected or backward["seed"] != expected:
+            raise ValueError(
+                f"graine inattendue à l'indice {index} : duel non conforme au protocole v2"
+            )
+        if forward["levels"] != levels or backward["levels"] != list(
+            reversed(levels)
+        ):
+            raise ValueError(f"sièges incohérents à l'indice {index}")
+        pairs.append((forward, backward))
+    return pairs
 
 
 def compare_duels(
@@ -242,17 +272,16 @@ def compare_duels(
     if variant_a == variant_b:
         raise ValueError("les deux duels opposent les mêmes niveaux")
 
+    # La conformité v2 de chaque fichier suffit : les deux attendent la même
+    # graine à chaque indice (même série, départ et volume vérifiés plus haut).
+    pairs_a = _validated_pairs(duel_a)
+    pairs_b = _validated_pairs(duel_b)
+
     diffs: list[float] = []
     wins_a = wins_b = 0
-    for index in range(len(duel_a["games"]) // 2):
+    for (forward_a, backward_a), (forward_b, backward_b) in zip(pairs_a, pairs_b):
         pair_score = 0.0
-        for seat in (0, 1):
-            game_a = duel_a["games"][2 * index + seat]
-            game_b = duel_b["games"][2 * index + seat]
-            if game_a["seed"] != game_b["seed"]:
-                raise ValueError(
-                    f"les duels ne partagent pas la graine de l'indice {index}"
-                )
+        for game_a, game_b in ((forward_a, forward_b), (backward_a, backward_b)):
             if game_a["winner"] == variant_a:
                 pair_score += 1
                 wins_a += 1
@@ -272,6 +301,9 @@ def compare_duels(
         "mean_diff_per_game": sum(diffs) / pairs,
         "ci95": [low, high],
         "disagreeing_pairs": sum(1 for value in diffs if value != 0),
+        # Distribution sans variance observée : l'intervalle affiche une
+        # certitude que le lot ne démontre pas.
+        "degenerate": all(value == diffs[0] for value in diffs),
     }
 
 
@@ -445,6 +477,10 @@ def run_championship(
     """Joue le calendrier complet et retourne protocole, parties et cotes."""
     if rounds < 1:
         raise ValueError("le nombre d'allers-retours doit être au moins 1")
+    if seed < 0:
+        # Python ignore le signe d'une graine entière : une série négative
+        # rejouerait les mondes de la série positive correspondante.
+        raise ValueError("la graine (série en v2) doit être non négative")
     if start < 0:
         raise ValueError("l'indice de départ doit être positif")
     if protocol not in PROTOCOLS:
@@ -605,6 +641,8 @@ def _format_v2_report(report: dict) -> str:
             f"[{100 * stats['ci95'][level][0]:.1f}–{100 * stats['ci95'][level][1]:.1f}]"
             for level in (first, second)
         )
+        if duel["rounds"] < MIN_ESTABLISHED_PAIRS:
+            rates += "  (lot réduit, intervalle indicatif)"
         lines.append(f"  victoires : {rates}")
         seats_first = stats["seats"][first]
         seats_second = stats["seats"][second]
@@ -655,7 +693,18 @@ def _format_comparison(comparison: dict) -> str:
     """Bloc lisible d'une comparaison appariée entre deux variantes."""
     variant_a, variant_b = comparison["variants"]
     low, high = comparison["ci95"]
-    established = low > 0 or high < 0
+    separated = low > 0 or high < 0
+    informative = (
+        comparison["pairs"] >= MIN_ESTABLISHED_PAIRS and not comparison["degenerate"]
+    )
+    if separated and informative:
+        verdict = "gain établi"
+    elif separated and comparison["pairs"] < MIN_ESTABLISHED_PAIRS:
+        verdict = "lot trop petit pour affirmer un gain : à confirmer sur un volume plus grand"
+    elif separated:
+        verdict = "distribution dégénérée : écart sans variance observée, à confirmer"
+    else:
+        verdict = "gain non établi (l'intervalle contient 0)"
     return "\n".join(
         [
             f"Comparaison appariée — adversaire : {comparison['opponent'].capitalize()}",
@@ -668,7 +717,7 @@ def _format_comparison(comparison: dict) -> str:
             f"{100 * comparison['mean_diff_per_game']:+.1f} pts "
             f"([{100 * low:+.1f}, {100 * high:+.1f}] à 95 %)",
             f"  paires divergentes : {comparison['disagreeing_pairs']}/{comparison['pairs']}",
-            "  gain établi" if established else "  gain non établi (l'intervalle contient 0)",
+            f"  {verdict}",
         ]
     )
 

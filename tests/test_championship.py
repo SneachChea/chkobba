@@ -367,25 +367,29 @@ def _synthetic_duel(levels, series, start, rounds, game_winners, rounds_by_game=
         seed = series * 1_000_000 + start + index
         for seat in (0, 1):
             seat_levels = list(levels) if seat == 0 else list(reversed(levels))
-            rounds = rounds_by_game[2 * index + seat] if rounds_by_game else [
-                {
-                    "starter": 0,
-                    "cut_kept": True,
-                    "final_points": {
-                        "carta": 0, "dinari": 1, "barmila": None, "saba": 0,
-                    },
-                    "chkobbas": [1, 0],
-                    "points": [2, 0],
-                    "totals": [2, 0],
-                }
-            ]
+            game_rounds = (
+                rounds_by_game[2 * index + seat]
+                if rounds_by_game
+                else [
+                    {
+                        "starter": 0,
+                        "cut_kept": True,
+                        "final_points": {
+                            "carta": 0, "dinari": 1, "barmila": None, "saba": 0,
+                        },
+                        "chkobbas": [1, 0],
+                        "points": [2, 0],
+                        "totals": [2, 0],
+                    }
+                ]
+            )
             games.append(
                 {
                     "seed": seed,
                     "levels": seat_levels,
                     "scores": [21, 10],
                     "winner": game_winners[2 * index + seat],
-                    "rounds": rounds,
+                    "rounds": game_rounds,
                 }
             )
     return {
@@ -416,8 +420,9 @@ class DuelStatsTests(unittest.TestCase):
         self.assertEqual(stats["wins"], {"a": 3, "b": 1})
         self.assertEqual(stats["win_rate"]["a"], 0.75)
         self.assertAlmostEqual(sum(stats["win_rate"].values()), 1.0)
+        # Le gagnant est compté dans SON siège : b gagne en siège 0 (partie 1).
         self.assertEqual(stats["seats"]["a"], {0: 2, 1: 1})
-        self.assertEqual(stats["seats"]["b"], {0: 0, 1: 1})
+        self.assertEqual(stats["seats"]["b"], {0: 1, 1: 0})
         low, high = stats["ci95"]["a"]
         self.assertLessEqual(low, 0.75)
         self.assertLessEqual(0.75, high)
@@ -464,6 +469,29 @@ class DuelStatsTests(unittest.TestCase):
             set(stats["point_diff_per_round"]),
             {"carta", "dinari", "barmila", "saba", "chkobba", "total"},
         )
+        # Le gagnant de chaque partie est bien compté dans son propre siège.
+        seat_wins = sum(
+            stats["seats"][game["winner"]][0 if game["levels"][0] == game["winner"] else 1]
+            for game in report["duels"][0]["games"]
+        )
+        self.assertEqual(seat_wins, stats["games"])
+
+    def test_duel_stats_refuses_incomplete_or_malformed_pairs(self):
+        duel = _synthetic_duel(
+            ["a", "b"], series=5, start=0, rounds=2,
+            game_winners=["a", "b", "a", "a"],
+        )
+        truncated = dict(duel, games=duel["games"][:3])
+        with self.assertRaises(ValueError, msg="partie manquante"):
+            duel_stats(truncated)
+        wrong_seed = json.loads(json.dumps(duel))
+        wrong_seed["games"][2]["seed"] += 7
+        with self.assertRaises(ValueError, msg="graine non conforme à v2"):
+            duel_stats(wrong_seed)
+        swapped_seats = json.loads(json.dumps(duel))
+        swapped_seats["games"][0]["levels"] = ["b", "a"]
+        with self.assertRaises(ValueError, msg="sièges désordonnés"):
+            duel_stats(swapped_seats)
 
 
 class BootstrapTests(unittest.TestCase):
@@ -542,6 +570,35 @@ class CompareTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare_duels(first, tampered)
 
+    def test_compare_flags_small_and_degenerate_lots(self):
+        from chkobba.championship import _format_comparison
+
+        small = _variant_duel("x", series=20, start=0, rounds=1, pair_wins=[2])
+        swept = _variant_duel("y", series=20, start=0, rounds=1, pair_wins=[0])
+        text = _format_comparison(compare_duels(small, swept))
+        self.assertIn("lot trop petit", text)
+        self.assertNotIn("gain établi", text)
+
+        pattern = [2] * 11 + [1]
+        first = _variant_duel("x", series=20, start=0, rounds=12, pair_wins=pattern)
+        second = _variant_duel("y", series=20, start=0, rounds=12, pair_wins=[0] * 12)
+        text = _format_comparison(compare_duels(first, second))
+        self.assertIn("gain établi", text)
+
+        degenerate = _variant_duel("x", series=20, start=0, rounds=12, pair_wins=[2] * 12)
+        lost = _variant_duel("y", series=20, start=0, rounds=12, pair_wins=[0] * 12)
+        text = _format_comparison(compare_duels(degenerate, lost))
+        self.assertIn("dégénérée", text)
+        self.assertNotIn("gain établi", text)
+
+    def test_negative_series_is_refused(self):
+        with self.assertRaises(ValueError):
+            run_championship(rounds=1, levels=("facile", "moyen"), seed=-1)
+        with self.assertRaises(ValueError):
+            run_championship(
+                rounds=1, levels=("facile", "moyen"), protocol="v2", seed=-1
+            )
+
 
 class ReportFormatTests(unittest.TestCase):
     def test_v2_report_prints_duel_details_and_timing(self):
@@ -568,6 +625,8 @@ class ReportFormatTests(unittest.TestCase):
         self.assertIn("chkobbas par partie", text)
         self.assertIn("Temps de décision", text)
         self.assertIn("75.0 %", text)
+        # Lot réduit : l'intervalle affiché ne vaut que comme indication.
+        self.assertIn("lot réduit", text)
 
 
 class CompareCliTests(unittest.TestCase):
@@ -602,7 +661,10 @@ class CompareCliTests(unittest.TestCase):
         self.assertIn("difficile-sans-minimax", text)
         self.assertIn("100.0 %", text)
         self.assertIn("25.0 %", text)
-        self.assertIn("gain établi", text)
+        # Deux paires balayées : écart apparent, mais lot trop petit pour
+        # l'affirmer établi.
+        self.assertIn("lot trop petit", text)
+        self.assertNotIn("gain établi", text)
 
     def test_main_compare_refuses_v1_reports(self):
         with tempfile.TemporaryDirectory() as tmp:
